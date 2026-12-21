@@ -1,11 +1,168 @@
 import os
 import streamlit as st
+import base64
+from datetime import date, datetime, timedelta, timezone
 
 st.set_page_config(
     page_title="For You 💌",
     page_icon="💌",
     layout="centered"
 )
+
+def img_to_base64(path):
+    ext = path.lower().rsplit(".", 1)[-1]
+    mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
+    with open(path, "rb") as f:
+        data = base64.b64encode(f.read()).decode("utf-8")
+    return f"data:{mime};base64,{data}"
+
+def set_bg_slideshow(photo_list, durasi_per_foto=5, fade_detik=1):
+    valid_photos = [p for p in photo_list if os.path.exists(p)]
+
+    # 4 posisi frame Polaroid (2 di kiri, 2 di kanan)
+    slot_styles = [
+        "top: 5%; left: 3%; --rot: -6deg; align-items: flex-start;",
+        "top: 5%; right: 3%; --rot: 6deg; align-items: flex-start;",
+        "bottom: 5%; left: 5%; --rot: 5deg; align-items: flex-end;",
+        "bottom: 5%; right: 5%; --rot: -5deg; align-items: flex-end;",
+    ]
+
+    # Bagi foto ke 4 slot (kalau > 4 foto, otomatis gantian fade di frame yang sama)
+    slots = [[] for _ in range(len(slot_styles))]
+    for idx, photo in enumerate(valid_photos):
+        slots[idx % len(slot_styles)].append(photo)
+
+    # Kalau cuma 1 atau 2 foto, taruh di tengah kiri/kanan biar seimbang
+    if len(valid_photos) in (1, 2):
+        slot_styles[0] = "top: 50%; left: 4%; transform: translateY(-50%) rotate(-5deg); align-items: center;"
+        slot_styles[1] = "top: 50%; right: 4%; transform: translateY(-50%) rotate(5deg); align-items: center;"
+
+    keyframes_css = ""
+    counts_seen = set()
+    slots_html = ""
+    fade_d = min(fade_detik, durasi_per_foto * 0.4)
+
+    for s_idx, group in enumerate(slots):
+        if not group:
+            continue
+        m = len(group)
+        if m >= 2 and m not in counts_seen:
+            counts_seen.add(m)
+            total_dur = m * durasi_per_foto
+            fade_pct = (fade_d / total_dur) * 100
+            slot_pct = (durasi_per_foto / total_dur) * 100
+            keyframes_css += (
+                f"@keyframes polaroidFade{m} {{"
+                f"0% {{ opacity: 0; }}"
+                f"{fade_pct:.2f}% {{ opacity: 1; }}"
+                f"{slot_pct:.2f}% {{ opacity: 1; }}"
+                f"{slot_pct + fade_pct:.2f}% {{ opacity: 0; }}"
+                f"100% {{ opacity: 0; }}"
+                f"}}"
+            )
+
+        cards_html = ""
+        for j, photo in enumerate(group):
+            b64 = img_to_base64(photo)
+            if m == 1:
+                anim_style = "opacity: 1;"
+            else:
+                total_dur = m * durasi_per_foto
+                delay = (j * durasi_per_foto) - fade_d
+                anim_style = f"opacity: 0; animation: polaroidFade{m} {total_dur}s ease-in-out {delay}s infinite;"
+            cards_html += (
+                f'<div class="polaroid-card" style="{anim_style}">'
+                f'<div class="polaroid-tape"></div>'
+                f'<img src="{b64}" alt="foto">'
+                f'</div>'
+            )
+
+        slots_html += f'<div class="polaroid-slot" style="{slot_styles[s_idx]}">{cards_html}</div>'
+
+    css = (
+        "<style>"
+        ".stApp, [data-testid='stAppViewContainer'], [data-testid='stMain'], [data-testid='stHeader'] { background: transparent !important; }"
+        ".bg-pastel { position: fixed; inset: 0; z-index: -2; pointer-events: none; background: linear-gradient(135deg, #FFF0F3 0%, #FFF8EB 100%); }"
+        ".polaroid-layer { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }"
+        ".polaroid-slot { position: fixed; width: 215px; height: 250px; display: flex; justify-content: center; transform: rotate(var(--rot, 0deg)); }"
+        ".polaroid-card { position: absolute; background: #FFFFFF; padding: 10px 10px 28px 10px; border-radius: 4px; box-shadow: 0 12px 28px rgba(190, 18, 60, 0.14), 0 3px 8px rgba(0, 0, 0, 0.08); }"
+        ".polaroid-card img { display: block; width: auto; height: auto; max-width: 190px; max-height: 200px; border-radius: 2px; object-fit: contain; }"
+        ".polaroid-tape { position: absolute; top: -10px; left: 50%; transform: translateX(-50%) rotate(-2deg); width: 58px; height: 18px; background: rgba(251, 207, 232, 0.72); border-radius: 2px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }"
+        "@media (max-width: 1050px) { .polaroid-slot { width: 145px; height: 185px; } .polaroid-card { padding: 7px 7px 20px 7px; } .polaroid-card img { max-width: 130px; max-height: 150px; } .polaroid-tape { width: 42px; height: 13px; top: -7px; } }"
+        "@media (max-width: 720px) { .polaroid-layer { display: none; } }"
+        f"{keyframes_css}"
+        "</style>"
+        '<div class="bg-pastel"></div>'
+        f'<div class="polaroid-layer">{slots_html}</div>'
+    )
+    st.markdown(css, unsafe_allow_html=True)   # <-- tambahkan baris ini (4 spasi)
+
+def add_falling_ornaments():
+
+    # (posisi kiri %, ikon, ukuran px, warna, durasi detik, delay detik, opacity, arah goyang)
+    items = [
+        (4,  "♥", 15, "#FB7185", 11, -2,  0.55, "fallLeft"),
+        (10, "✦", 14, "#F59E0B", 14, -7,  0.50, "fallRight"),
+        (16, "♡", 18, "#F472B6", 13, -4,  0.60, "fallLeft"),
+        (22, "✧", 12, "#FBBF24", 16, -9,  0.55, "fallRight"),
+        (28, "♥", 13, "#FDA4AF", 12, -1,  0.55, "fallRight"),
+        (35, "✦", 11, "#F43F5E", 15, -11, 0.45, "fallLeft"),
+        (42, "♡", 16, "#FB7185", 14, -5,  0.50, "fallLeft"),
+        (48, "✧", 15, "#F59E0B", 17, -8,  0.45, "fallRight"),
+        (54, "♥", 14, "#F472B6", 12, -3,  0.55, "fallRight"),
+        (61, "✦", 13, "#FB7185", 15, -10, 0.50, "fallLeft"),
+        (68, "♡", 17, "#FDA4AF", 13, -6,  0.60, "fallLeft"),
+        (74, "✧", 14, "#FBBF24", 16, -2,  0.50, "fallRight"),
+        (81, "♥", 16, "#F43F5E", 11, -9,  0.50, "fallRight"),
+        (87, "✦", 12, "#F472B6", 14, -4,  0.55, "fallLeft"),
+        (93, "♡", 15, "#FB7185", 13, -7,  0.55, "fallRight"),
+        (97, "✧", 13, "#F59E0B", 15, -1,  0.45, "fallLeft"),
+    ]
+
+    html_items = ""
+    for left, icon, size, color, dur, delay, opacity, anim in items:
+        html_items += (
+            f'<span class="falling-item" style="'
+            f'left:{left}%; font-size:{size}px; color:{color}; '
+            f'opacity:{opacity}; animation:{anim} {dur}s linear {delay}s infinite;'
+            f'">{icon}</span>'
+        )
+
+    css = """<style>
+.falling-layer {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 999;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.falling-item {
+    position: absolute;
+    top: -10vh;
+    user-select: none;
+    will-change: transform;
+    text-shadow: 0 2px 6px rgba(244, 63, 94, 0.18);
+}
+@keyframes fallLeft {
+    0%   { transform: translate3d(0, -10vh, 0) rotate(0deg); }
+    25%  { transform: translate3d(18px, 24vh, 0) rotate(12deg); }
+    50%  { transform: translate3d(-14px, 55vh, 0) rotate(-10deg); }
+    75%  { transform: translate3d(16px, 85vh, 0) rotate(10deg); }
+    100% { transform: translate3d(-8px, 118vh, 0) rotate(-15deg); }
+}
+@keyframes fallRight {
+    0%   { transform: translate3d(0, -10vh, 0) rotate(0deg); }
+    25%  { transform: translate3d(-18px, 24vh, 0) rotate(-12deg); }
+    50%  { transform: translate3d(14px, 55vh, 0) rotate(10deg); }
+    75%  { transform: translate3d(-14px, 85vh, 0) rotate(-10deg); }
+    100% { transform: translate3d(10px, 118vh, 0) rotate(15deg); }
+}
+</style>"""
+
+    st.markdown(f'{css}\n<div class="falling-layer">{html_items}</div>', unsafe_allow_html=True)
 
 # ==========================================
 # ATUR PASSWORD & TEKS COVER DI SINI
@@ -221,6 +378,17 @@ st.markdown("""
         font-size: 0.95rem !important;
         line-height: 1.7 !important;
     }
+        div[data-testid="stAudio"],
+    .stAudio {
+        position: fixed !important;
+        bottom: -200px !important;
+        left: -200px !important;
+        width: 0 !important;
+        height: 0 !important;
+        opacity: 0 !important;
+        overflow: hidden !important;
+        pointer-events: none !important;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -234,8 +402,8 @@ if not st.session_state.unlocked:
     st.markdown(f"""
     <div class="cover-card">
         <div style="font-size: 2.5rem; margin-bottom: 0.5rem;">💌</div>
-        <div class="cover-badge">Private Space</div>
-        <div class="cover-title">Hai, {PARTNER_NAME}</div>
+        <div class="cover-badge">To the one I love,</div>
+        <div class="cover-title">Halo Sayang, Halo {PARTNER_NAME}</div>
         <div class="cover-desc">
             Ada sesuatu yang aku siapin khusus buat kamu.<br>
             Masukin kata sandinya dulu ya buat buka.
@@ -267,7 +435,24 @@ else:
     if "selected_date" not in st.session_state:
         st.session_state.selected_date = None
 
+    # LAGU 
+    _, col_audio, _ = st.columns([1, 2.2, 1])
+    with col_audio:
+        st.audio("Mari Bercerita (feat. Ichamalia).mp3", format="audio/mpeg", autoplay=True, loop=True)
+
+    # WALLPAPER SLIDESHOW
+    set_bg_slideshow(["Miguayya1.jpg", "Miguayya2.jpg", "Miguayya3.jpg", "Miguayya4.jpg", "Miguayya5.jpg", "Miguayya6.jpg", "Miguayya7.jpg", "Miguayya8.jpg", "Miguayya9.jpg", "Miguayya10.jpg", "Miguayya11.jpg", "Miguayya12.jpg", "Miguayya13.jpg"], durasi_per_foto=5)
+
+    # ORNAMEN DAN HIASAN 
+    add_falling_ornaments()
+
     # TAMPILAN PILIH TANGGAL
+    wib = timezone(timedelta(hours=7))
+    hari_ini = datetime.now(wib).date()
+    tgl_buka_24 = date(2026, 12, 24)
+    unlocked_24 = hari_ini >= tgl_buka_24
+    sisa_hari_24 = (tgl_buka_24 - hari_ini).days
+    
     if st.session_state.selected_date is None:
         st.markdown('<div class="pick-header">PICK A DATE</div>', unsafe_allow_html=True)
 
@@ -277,9 +462,19 @@ else:
                 st.session_state.selected_date = "24_nov_2026"
                 st.rerun()
 
+            if unlocked_24:
+                label_24 = "24 Desember 2026"
+            elif sisa_hari_24 == 1:
+                label_24 = "🔒 24 Desember 2026"
+            else:
+                label_24 = f"🔒 24 Desember 2026"
+            if st.button(label_24, key="btn_des_2026", disabled=not unlocked_24, use_container_width=True):
+                st.session_state.selected_date = "24_des_2026"
+                st.rerun()
+
             st.button("🔒  Coming Soon", key="btn_coming_soon", disabled=True, use_container_width=True)
 
-    # TAMPILAN ISI TANGGAL 24 NOVEMBER 2026 (Lanjut isi 10 foto + caption di step berikutnya)
+    # TAMPILAN ISI TANGGAL 24 NOVEMBER 2026 
     elif st.session_state.selected_date == "24_nov_2026":
         if st.button("← Kembali", key="btn_back"):
             st.session_state.selected_date = None
@@ -288,7 +483,7 @@ else:
         st.markdown("""
         <div class="story-header">
             <div class="story-date">24 November 2026 • Month 01</div>
-            <div class="story-title">10 Things That Made Me Fall For Her</div>
+            <div class="story-title">10 Things That Made Me Fall For You</div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -310,3 +505,290 @@ else:
             for item in things_list:
                 with st.expander(item["num"]):
                     st.write(item["story"])
+
+    # TAMPILAN ISI TANGGAL 24 DESEMBER 2026 
+    elif st.session_state.selected_date == "24_des_2026":
+        if "wrap_slide" not in st.session_state:
+            st.session_state.wrap_slide = 0
+
+        if st.button("← Kembali", key="btn_back_des"):
+            st.session_state.wrap_slide = 0
+            st.session_state.selected_date = None
+            st.rerun()
+
+        # CSS khusus tampilan Wrapped 
+        st.markdown(
+            "<style>"
+            ".wrap-card{background:linear-gradient(155deg,#FFFFFF 0%,#FFF1F2 55%,#FEF3C7 100%);"
+            "border:1px solid #FFE4E6;border-radius:24px;padding:22px 24px 30px 24px;"
+            "min-height:370px;box-shadow:0 16px 36px rgba(190,18,60,0.12);"
+            "text-align:center;display:flex;flex-direction:column;align-items:center;"
+            "margin-bottom:14px;}"
+            ".wrap-bars{display:flex;gap:6px;width:100%;margin-bottom:14px;}"
+            ".wrap-bar{flex:1;height:4px;border-radius:99px;background:rgba(190,18,60,0.16);}"
+            ".wrap-bar.active{background:#FB7185;}"
+            ".wrap-body{flex:1;display:flex;flex-direction:column;justify-content:center;"
+            "align-items:center;width:100%;}"
+            ".wrap-kicker{font-size:0.75rem;font-weight:700;letter-spacing:0.14em;"
+            "text-transform:uppercase;color:#E11D48;margin-bottom:10px;}"
+            ".wrap-title{font-family:Georgia,serif;font-size:1.65rem;font-weight:700;"
+            "color:#292524;line-height:1.25;margin-bottom:12px;}"
+            ".wrap-big{font-family:Georgia,serif;font-size:2.8rem;font-weight:700;"
+            "color:#BE123C;line-height:1.05;margin:6px 0;}"
+            ".wrap-sub{font-size:0.95rem;color:#57534E;line-height:1.65;max-width:420px;}"
+            ".wrap-pill-row{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px;}"
+            ".wrap-pill{background:#FFFFFF;border:1px solid #FECDD3;color:#BE123C;"
+            "padding:6px 14px;border-radius:999px;font-size:0.88rem;font-weight:600;}"
+            ".wrap-timeline{width:100%;max-width:340px;text-align:left;margin-top:10px;}"
+            ".wrap-tl-item{background:rgba(255,255,255,0.85);border-left:3px solid #FB7185;"
+            "padding:8px 12px;border-radius:0 10px 10px 0;margin-bottom:8px;"
+            "font-size:0.9rem;color:#292524;}"
+            ".wrap-photo{background:#FFFFFF;padding:8px 8px 20px 8px;border-radius:4px;"
+            "box-shadow:0 8px 20px rgba(0,0,0,0.10);transform:rotate(-2deg);margin:10px 0;}"
+            ".wrap-photo img{max-width:220px;max-height:220px;border-radius:2px;display:block;object-fit:contain;}"
+            ".wrap-photo-empty{border:2px dashed #FECDD3;border-radius:12px;padding:18px 24px;"
+            "color:#9F1239;font-size:0.85rem;margin:10px 0;}"
+            ".wrap-step{text-align:center;color:#9F1239;font-size:0.82rem;font-weight:600;padding-top:9px;}"
+            ".wrap-ss{background:#FFFFFF;padding:6px;border-radius:14px;"
+            "border:1px solid #FECDD3;box-shadow:0 8px 20px rgba(190,18,60,0.10);"
+            "margin:10px 0;max-width:100%;}"
+            ".wrap-ss img{display:block;max-width:100%;max-height:280px;"
+            "width:auto;height:auto;border-radius:10px;object-fit:contain;margin:0 auto;}"
+            ".wrap-duo{display:flex;gap:12px;justify-content:center;align-items:stretch;"
+            "width:100%;margin:10px 0 12px 0;}"
+            ".wrap-duo-card{flex:1;min-width:0;max-width:210px;background:#FFFFFF;"
+            "padding:6px 6px 12px 6px;border-radius:10px;border:1px solid #FECDD3;"
+            "box-shadow:0 8px 20px rgba(190,18,60,0.10);"
+            "display:flex;flex-direction:column;align-items:center;justify-content:space-between;}"
+            ".wrap-duo-card.left{transform:rotate(-2deg);}"
+            ".wrap-duo-card.right{transform:rotate(2deg);}"
+            ".wrap-duo-img{flex:1;width:100%;display:flex;align-items:center;justify-content:center;}"
+            ".wrap-duo-card img{max-width:100%;max-height:185px;width:auto;height:auto;"
+            "border-radius:6px;object-fit:contain;display:block;}"
+            ".wrap-duo-tag{font-size:0.72rem;font-weight:700;letter-spacing:0.06em;"
+            "text-transform:uppercase;color:#E11D48;margin-top:8px;line-height:1.25;}"
+            ".wrap-duo-note{font-size:0.76rem;color:#57534E;margin-top:3px;line-height:1.3;}"
+            "</style>",
+            unsafe_allow_html=True,
+        )
+
+        # Foto untuk Slide 5 (ganti sesuai nama file foto favorit kalian)
+        foto_favorit = "Miguayya1.jpg"
+        if os.path.exists(foto_favorit):
+            b64_fav = img_to_base64(foto_favorit)
+            foto_html = f'<div class="wrap-photo"><img src="{b64_fav}" alt="favorite moment"></div>'
+        else:
+            foto_html = '<div class="wrap-photo-empty">Ganti nama file di variabel foto_favorit</div>'
+
+        # Screenshot pas awal kenal (sesuaikan nama file & ekstensinya: .png/.jpg)
+        ss_awal = "ScreenshotAwalKenal.jpg"
+        if os.path.exists(ss_awal):
+            b64_ss = img_to_base64(ss_awal)
+            ss_html = f'<div class="wrap-ss"><img src="{b64_ss}" alt="first chat"></div>'
+        else:
+            ss_html = '<div class="wrap-photo-empty">Ganti nama file di variabel ss_awal</div>'
+
+        def make_duo_card(filename, tag, note="", side="left"):
+            if os.path.exists(filename):
+                b64 = img_to_base64(filename)
+                media = f'<div class="wrap-duo-img"><img src="{b64}" alt="{tag}"></div>'
+            else:
+                media = f'<div class="wrap-photo-empty">"{filename}" belum ketemu</div>'
+            note_html = f'<div class="wrap-duo-note">{note}</div>' if note else ""
+            return (
+                f'<div class="wrap-duo-card {side}">'
+                f'{media}'
+                f'<div class="wrap-duo-tag">{tag}</div>'
+                f'{note_html}'
+                f'</div>'
+            )
+
+        def make_duo_slide(kicker, title, left_item, right_item, caption):
+            left_html = make_duo_card(*left_item, side="left")
+            right_html = make_duo_card(*right_item, side="right")
+            return {
+                "kicker": kicker,
+                "html": (
+                    f'<div class="wrap-title">{title}</div>'
+                    f'<div class="wrap-duo">{left_html}{right_html}</div>'
+                    f'<div class="wrap-sub">{caption}</div>'
+                ),
+            }
+        def make_ss_html(filename, max_h=280):
+            if os.path.exists(filename):
+                b64 = img_to_base64(filename)
+                return f'<div class="wrap-ss"><img src="{b64}" style="max-height:{max_h}px;" alt="ss"></div>'
+            return f'<div class="wrap-photo-empty">File "{filename}" belum ketemu</div>'
+
+        def make_ss_slide(kicker, title, filename, caption, max_h=280):
+            return {
+                "kicker": kicker,
+                "html": (
+                    f'<div class="wrap-title">{title}</div>'
+                    f'{make_ss_html(filename, max_h)}'
+                    f'<div class="wrap-sub">{caption}</div>'
+                    ),
+                }
+
+        # Hitung otomatis pakai waktu WIB (UTC+7), aman kalau nanti di-deploy
+        wib = timezone(timedelta(hours=7))
+        hari_ini = datetime.now(wib).date()
+
+        tgl_jadian = date(2026, 10, 24)
+        tgl_kenal = date(2026, 7, 1)  # ganti tanggal pas awal chat di Juli
+
+        # Pakai max() biar kalau dicek/dibuka sebelum 24 Des tetap minimal 61 hari
+        tgl_hitung = max(hari_ini, date(2026, 12, 24))
+        days_together = (tgl_hitung - tgl_jadian).days
+
+        months_known = (tgl_hitung.year - tgl_kenal.year) * 12 + (tgl_hitung.month - tgl_kenal.month)
+        if tgl_hitung.day < tgl_kenal.day:
+            months_known -= 1
+
+
+        slides = [
+            {
+            "kicker": "24 December 2026 • Month 02",
+            "html": (
+                '<div class="wrap-title">Our 2026 Love-Journey Wrapped</div>'
+                '<div class="wrap-sub">From strangers in July to my favorite person by December. '
+                'Tap <b>Next</b> to rewind the best plot twist of our year, Baby.</div>'
+            ),
+        },
+        {
+            "kicker": "Where It All Started",
+            "html": (
+                '<div class="wrap-title">How Our First Chat Goes</div>'
+                f'{ss_html}'
+                '<div class="wrap-sub">Who knew saying yes to your humble offer in July '
+                'would lead to everything we have right now.</div>'
+            ),
+            },
+            make_duo_slide(
+            "How We Kicked Off",
+            "First Photos We Sent Each Other",
+            ("Ayya1stPhoto.jpg", "Kamu, 19 July", "user reumen bertanya aku ada plan apa hari itu"),
+            ("Miguel1stPhoto.jpg", "Aku, 19 July", "user gyulkim menjawab gugup mau mengajak kamu jalan"),
+            "Funny how misfit we looked that day, esp looking at how much you fitted my world now.",
+            ),    
+            make_ss_slide(
+            "A Cute Moment of You",
+            "First Late-Night Talk",
+            "FirstBegadang.jpg",
+            "You were so curious about why I was still awake almost everynight, and it's cute looking how you tease me implicitly along the way.",
+            ),
+            make_duo_slide(
+            "Then vs. Now",
+            "Same Us, perhaps Always.",
+            ("SSJadian.jpg", "How It Started • Oct", "Ini kita pas baru resmi jadian"),
+            ("SSGoing.jpg", "How It's Going • Dec", "Ini kita sekarang udah begini deh"),
+            "Same two people, who just way more comfortable, way more clingy, and obviously even more in love.",
+            ),
+
+            {
+                "kicker": "The Timeline",
+                "html": (
+                    '<div class="wrap-title">How We Happened</div>'
+                    '<div class="wrap-timeline">'
+                    '<div class="wrap-tl-item"><b>July 18</b> — The day we met</div>'
+                    '<div class="wrap-tl-item"><b>August 12</b> — Our first manips</div>'
+                    '<div class="wrap-tl-item"><b>September 24</b> — Perhaps, the very first thing that we feel real</div>'
+                    '<div class="wrap-tl-item"><b>October 9</b> — Our firsts real "Sayang"</div>'
+                    '<div class="wrap-tl-item"><b>October 24</b> — The day we officially becoming Us</div>'
+                    '<div class="wrap-tl-item"><b>November 2</b> — The day we first did it</div>'
+                    '<div class="wrap-tl-item"><b>November 24</b> — Marked of our first month together</div>'
+                    '<div class="wrap-tl-item"><b>November 25</b> — Possibly the day I feel how big your love actually is</div>'
+                    '<div class="wrap-tl-item"><b>December 18</b> — Probably the day I realized how I truly meant for you</div>'
+                    '<div class="wrap-tl-item"><b>December 24</b> — Marked of our second month together</div>'
+                    '</div>'
+                ),
+            },
+                    {
+            "kicker": "Our Numbers",
+            "html": (
+                '<div class="wrap-title">Officially Together For</div>'
+                f'<div class="wrap-big">{days_together:,} Days</div>'
+                f'<div class="wrap-sub">Plus {months_known}+ unforgettable months of knowing you, '
+                'and honestly, still counting every single laugh and late-night chat.</div>'
+            ),
+           },
+            {
+                "kicker": "Top Phrases of the Year",
+                "html": (
+                    '<div class="wrap-title">Most Replayed Lines</div>'
+                    '<div class="wrap-sub">Your honorary 2026 vocabulary that lives rent-free in my head:</div>'
+                    '<div class="wrap-pill-row">'
+                    '<span class="wrap-pill">"ihh sayang"</span>'
+                    '<span class="wrap-pill">"nomnom/nomnoming"</span>'
+                    '<span class="wrap-pill">"apa kek udah gede"</span>'
+                    '<span class="wrap-pill">"papiii"</span>'
+                    '</div>'
+                ),
+            },
+            {
+                "kicker": "Core Memory",
+                "html": (
+                    '<div class="wrap-title">Favorite Snapshot</div>'
+                    f'{foto_html}'
+                    '<div class="wrap-sub">One photo can\'t hold the whole story, '
+                    'but somehow you make every ordinary day look this warm (love this one cause its from you).</div>'
+                ),
+            },
+            {
+                "kicker": "On Repeat • Our Soundtrack",
+                "html": (
+                    '<div class="wrap-title">Mari Bercerita</div>'
+                    '<div class="wrap-sub">Playing right now in the background. '
+                    'Because its your song, and talking about everything nor nothing with you '
+                    'is still the easiest and most awaited part of my day.</div>'
+                ),
+            },
+            {
+                "kicker": "So here's the recap",
+                "html": (
+                    '<div class="wrap-title">Thank you for all the memories, My Love</div>'
+                    '<div class="wrap-sub">Being here with you, to love you and to be loved by you, '
+                    'made my heavy shoulder feel lighter and so much softer all at once. '
+                    'Happy Mensive and cheers for us who still standing strong for these 2 Months, Babyping. Best believe I can\'t wait for every chapter ahead with you.</div>'
+                ),
+            },
+        ]
+
+        total = len(slides)
+        idx = min(max(st.session_state.wrap_slide, 0), total - 1)
+        st.session_state.wrap_slide = idx
+
+        bars_html = "".join(
+            f'<div class="wrap-bar{" active" if i <= idx else ""}"></div>'
+            for i in range(total)
+        )
+
+        _, col_wrap, _ = st.columns([1, 2.2, 1])
+        with col_wrap:
+            current = slides[idx]
+            card_html = (
+                f'<div class="wrap-card">'
+                f'<div class="wrap-bars">{bars_html}</div>'
+                f'<div class="wrap-body">'
+                f'<div class="wrap-kicker">{current["kicker"]}</div>'
+                f'{current["html"]}'
+                f'</div>'
+                f'</div>'
+            )
+            st.markdown(card_html, unsafe_allow_html=True)
+
+            c_prev, c_mid, c_next = st.columns([1, 1, 1])
+            with c_prev:
+                if st.button("← Prev", key="wrap_prev", disabled=(idx == 0), use_container_width=True):
+                    st.session_state.wrap_slide -= 1
+                    st.rerun()
+            with c_mid:
+                st.markdown(f'<div class="wrap-step">{idx + 1} / {total}</div>', unsafe_allow_html=True)
+            with c_next:
+                if idx < total - 1:
+                    if st.button("Next →", key="wrap_next", use_container_width=True):
+                        st.session_state.wrap_slide += 1
+                        st.rerun()
+                else:
+                    if st.button("Celebrate ✨", key="wrap_done", use_container_width=True):
+                        st.balloons()
