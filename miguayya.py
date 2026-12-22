@@ -1021,7 +1021,7 @@ else:
             ".xmas-wish-list-title{font-family:'Playfair Display',Georgia,serif;font-size:1.2rem;"
             "font-weight:700;color:#FFFFFF !important;text-align:center;margin:20px 0 10px 0;"
             "text-shadow:0 2px 8px rgba(15,23,42,0.45);}"
-                        ".xmas-wish-card{padding:0;margin:0;text-align:left;background:transparent;}"
+            ".xmas-wish-card{padding:0;margin:0;text-align:left;background:transparent;}"
             ".xmas-wish-meta{font-size:0.74rem;color:#78716C;margin-bottom:5px;}"
             ".xmas-wish-msg{font-size:0.95rem;color:#292524;line-height:1.55;margin:0;word-break:break-word;}"
             ".xmas-wish-card.done .xmas-wish-msg{text-decoration:line-through;color:#78716C;}"
@@ -1091,7 +1091,7 @@ else:
             with st.form("xmas_wish_form", clear_on_submit=True):
                 st.markdown(
                     '<div class="xmas-box-head">'
-                    '<div class="xmas-box-title">Your Christmas Wish Box</div>'
+                    '<div class="xmas-box-title">Your Wish Box</div>'
                     '<div class="xmas-box-sub">Tulis wish, request, atau saran buat aku/kita. '
                     'Semua yang kamu tulis bakal nempel di papan bawah ini.</div>'
                     '</div>',
