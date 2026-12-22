@@ -608,10 +608,10 @@ else:
     # TAMPILAN PILIH TANGGAL
     wib = timezone(timedelta(hours=7))
     hari_ini = datetime.now(wib).date()
-    tgl_buka_24 = date(2026, 12, 23)
+    tgl_buka_24 = date(2026, 12, 24)
     unlocked_24 = hari_ini >= tgl_buka_24
     sisa_hari_24 = (tgl_buka_24 - hari_ini).days
-    tgl_buka_25 = date(2026, 12, 23)
+    tgl_buka_25 = date(2026, 12, 25)
     unlocked_25 = hari_ini >= tgl_buka_25
     sisa_hari_25 = (tgl_buka_25 - hari_ini).days
     
