@@ -1118,7 +1118,7 @@ else:
             st.markdown('<div class="xmas-wish-list-title">Ayya\'s Wish Board</div>', unsafe_allow_html=True)
             if not wishes:
                 st.markdown(
-                    '<div class="xmas-wish-empty">Belum ada wish nih. Tulis wish pertamamu di kotak atas ya!</div>',
+                    '<div class="xmas-wish-empty">Belum ada wish yang kamu tulis, sayang. Coba tulis dulu deh diatas.</div>',
                     unsafe_allow_html=True,
                 )
             else:
