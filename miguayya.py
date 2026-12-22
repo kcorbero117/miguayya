@@ -2,6 +2,8 @@ import os
 import streamlit as st
 import base64
 from datetime import date, datetime, timedelta, timezone
+import html
+import json
 
 st.set_page_config(
     page_title="For You 💌",
@@ -9,6 +11,7 @@ st.set_page_config(
     layout="centered"
 )
 
+@st.cache_data
 def img_to_base64(path):
     ext = path.lower().rsplit(".", 1)[-1]
     mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
@@ -19,7 +22,10 @@ def img_to_base64(path):
 def set_bg_slideshow(photo_list, durasi_per_foto=5, fade_detik=1):
     valid_photos = [p for p in photo_list if os.path.exists(p)]
 
-    # 4 posisi frame Polaroid (2 di kiri, 2 di kanan)
+    # Simpan base64 sekali saja biar lebih ringan & nggak baca file dua kali
+    b64_map = {p: img_to_base64(p) for p in valid_photos}
+
+    # 4 posisi frame Polaroid untuk DESKTOP (2 di kiri, 2 di kanan)
     slot_styles = [
         "top: 5%; left: 3%; --rot: -6deg; align-items: flex-start;",
         "top: 5%; right: 3%; --rot: 6deg; align-items: flex-start;",
@@ -27,7 +33,7 @@ def set_bg_slideshow(photo_list, durasi_per_foto=5, fade_detik=1):
         "bottom: 5%; right: 5%; --rot: -5deg; align-items: flex-end;",
     ]
 
-    # Bagi foto ke 4 slot (kalau > 4 foto, otomatis gantian fade di frame yang sama)
+    # Bagi foto ke 4 slot desktop
     slots = [[] for _ in range(len(slot_styles))]
     for idx, photo in enumerate(valid_photos):
         slots[idx % len(slot_styles)].append(photo)
@@ -39,20 +45,17 @@ def set_bg_slideshow(photo_list, durasi_per_foto=5, fade_detik=1):
 
     keyframes_css = ""
     counts_seen = set()
-    slots_html = ""
     fade_d = min(fade_detik, durasi_per_foto * 0.4)
 
-    for s_idx, group in enumerate(slots):
-        if not group:
-            continue
-        m = len(group)
-        if m >= 2 and m not in counts_seen:
-            counts_seen.add(m)
-            total_dur = m * durasi_per_foto
+    def ensure_keyframe(count):
+        nonlocal keyframes_css
+        if count >= 2 and count not in counts_seen:
+            counts_seen.add(count)
+            total_dur = count * durasi_per_foto
             fade_pct = (fade_d / total_dur) * 100
             slot_pct = (durasi_per_foto / total_dur) * 100
             keyframes_css += (
-                f"@keyframes polaroidFade{m} {{"
+                f"@keyframes fadeSlide{count} {{"
                 f"0% {{ opacity: 0; }}"
                 f"{fade_pct:.2f}% {{ opacity: 1; }}"
                 f"{slot_pct:.2f}% {{ opacity: 1; }}"
@@ -61,41 +64,72 @@ def set_bg_slideshow(photo_list, durasi_per_foto=5, fade_detik=1):
                 f"}}"
             )
 
+    # 1) HTML untuk DESKTOP (4 Polaroid pojok)
+    slots_html = ""
+    for s_idx, group in enumerate(slots):
+        if not group:
+            continue
+        m = len(group)
+        ensure_keyframe(m)
         cards_html = ""
         for j, photo in enumerate(group):
-            b64 = img_to_base64(photo)
+            b64 = b64_map[photo]
             if m == 1:
                 anim_style = "opacity: 1;"
             else:
                 total_dur = m * durasi_per_foto
                 delay = (j * durasi_per_foto) - fade_d
-                anim_style = f"opacity: 0; animation: polaroidFade{m} {total_dur}s ease-in-out {delay}s infinite;"
+                anim_style = f"opacity: 0; animation: fadeSlide{m} {total_dur}s ease-in-out {delay}s infinite;"
             cards_html += (
                 f'<div class="polaroid-card" style="{anim_style}">'
                 f'<div class="polaroid-tape"></div>'
                 f'<img src="{b64}" alt="foto">'
                 f'</div>'
             )
-
         slots_html += f'<div class="polaroid-slot" style="{slot_styles[s_idx]}">{cards_html}</div>'
+
+    # 2) HTML untuk HP (wallpaper fullscreen gantian 1 per 1)
+    n = len(valid_photos)
+    ensure_keyframe(n)
+    mobile_slides_html = ""
+    for i, photo in enumerate(valid_photos):
+        b64 = b64_map[photo]
+        if n == 1:
+            anim_style = "opacity: 1;"
+        else:
+            total_dur = n * durasi_per_foto
+            delay = (i * durasi_per_foto) - fade_d
+            anim_style = f"opacity: 0; animation: fadeSlide{n} {total_dur}s ease-in-out {delay}s infinite;"
+        mobile_slides_html += (
+            f'<div class="mobile-bg-slide" style="background-image: url(\'{b64}\'); {anim_style}"></div>'
+        )
 
     css = (
         "<style>"
+        f"{keyframes_css}"
         ".stApp, [data-testid='stAppViewContainer'], [data-testid='stMain'], [data-testid='stHeader'] { background: transparent !important; }"
         ".bg-pastel { position: fixed; inset: 0; z-index: -2; pointer-events: none; background: linear-gradient(135deg, #FFF0F3 0%, #FFF8EB 100%); }"
+        # Desktop: 4 Polaroid di pojok
         ".polaroid-layer { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }"
         ".polaroid-slot { position: fixed; width: 215px; height: 250px; display: flex; justify-content: center; transform: rotate(var(--rot, 0deg)); }"
         ".polaroid-card { position: absolute; background: #FFFFFF; padding: 10px 10px 28px 10px; border-radius: 4px; box-shadow: 0 12px 28px rgba(190, 18, 60, 0.14), 0 3px 8px rgba(0, 0, 0, 0.08); }"
         ".polaroid-card img { display: block; width: auto; height: auto; max-width: 190px; max-height: 200px; border-radius: 2px; object-fit: contain; }"
         ".polaroid-tape { position: absolute; top: -10px; left: 50%; transform: translateX(-50%) rotate(-2deg); width: 58px; height: 18px; background: rgba(251, 207, 232, 0.72); border-radius: 2px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }"
+        # HP: default disembunyikan di desktop
+        ".mobile-bg-slideshow { display: none; position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }"
+        ".mobile-bg-slide { position: absolute; inset: 0; background-size: cover; background-position: center 20%; background-repeat: no-repeat; will-change: opacity; }"
+        ".mobile-bg-overlay { position: absolute; inset: 0; background: linear-gradient(135deg, rgba(255, 240, 243, 0.48) 0%, rgba(255, 248, 235, 0.48) 100%); }"
+        # Tablet: Polaroid diperkecil
         "@media (max-width: 1050px) { .polaroid-slot { width: 145px; height: 185px; } .polaroid-card { padding: 7px 7px 20px 7px; } .polaroid-card img { max-width: 130px; max-height: 150px; } .polaroid-tape { width: 42px; height: 13px; top: -7px; } }"
-        "@media (max-width: 720px) { .polaroid-layer { display: none; } }"
-        f"{keyframes_css}"
+        # HP (<= 720px): sembunyikan Polaroid, tampilkan wallpaper 1 per 1
+        "@media (max-width: 720px) { .polaroid-layer { display: none !important; } .mobile-bg-slideshow { display: block !important; } }"
         "</style>"
         '<div class="bg-pastel"></div>'
         f'<div class="polaroid-layer">{slots_html}</div>'
+        f'<div class="mobile-bg-slideshow">{mobile_slides_html}<div class="mobile-bg-overlay"></div></div>'
     )
-    st.markdown(css, unsafe_allow_html=True)   # <-- tambahkan baris ini (4 spasi)
+    st.markdown(css, unsafe_allow_html=True)
+
 
 def add_falling_ornaments():
 
@@ -163,6 +197,123 @@ def add_falling_ornaments():
 </style>"""
 
     st.markdown(f'{css}\n<div class="falling-layer">{html_items}</div>', unsafe_allow_html=True)
+def set_christmas_bg(photo_path, overlay_opacity=0.18):
+    if os.path.exists(photo_path):
+        b64 = img_to_base64(photo_path)
+        bg_layer = (
+            f'<div class="xmas-bg" style="background-image: url(\'{b64}\');"></div>'
+            f'<div class="xmas-overlay" style="background: rgba(15, 23, 42, {overlay_opacity});"></div>'
+        )
+    else:
+        bg_layer = (
+            '<div class="xmas-bg" style="background: linear-gradient(135deg, #1E293B 0%, #7F1D1D 100%);"></div>'
+        )
+        st.warning(f'File "{photo_path}" belum ketemu di folder yang sama.')
+
+    css = (
+        "<style>"
+        ".stApp, [data-testid='stAppViewContainer'], [data-testid='stMain'], [data-testid='stHeader'] { background: transparent !important; }"
+        ".xmas-bg { position: fixed; inset: 0; z-index: -2; pointer-events: none; transform: translateZ(0); "
+        "background-size: cover; background-position: center center; background-repeat: no-repeat; }"
+        ".xmas-overlay { position: fixed; inset: 0; z-index: -1; pointer-events: none; }"
+        "</style>"
+        f"{bg_layer}"
+    )
+    st.markdown(css, unsafe_allow_html=True)
+
+def add_falling_snow():
+    flakes = [
+        (5,  "❄", 16, "#FFFFFF", 12, -2, 0.85, "snowLeft"),
+        (13, "•", 9,  "#F0F9FF", 10, -6, 0.72, "snowRight"),
+        (22, "❄", 19, "#FFFFFF", 14, -4, 0.85, "snowLeft"),
+        (31, "•", 8,  "#E0F2FE", 9,  -8, 0.70, "snowRight"),
+        (40, "❅", 15, "#FFFFFF", 13, -1, 0.80, "snowLeft"),
+        (49, "•", 10, "#F0F9FF", 11, -5, 0.72, "snowRight"),
+        (58, "❄", 18, "#FFFFFF", 15, -9, 0.85, "snowRight"),
+        (67, "•", 8,  "#FFFFFF", 9,  -3, 0.68, "snowLeft"),
+        (75, "❅", 14, "#E0F2FE", 12, -7, 0.80, "snowRight"),
+        (83, "•", 9,  "#FFFFFF", 10, -2, 0.72, "snowLeft"),
+        (90, "❄", 17, "#FFFFFF", 13, -6, 0.85, "snowRight"),
+        (96, "•", 8,  "#F0F9FF", 11, -4, 0.70, "snowLeft"),
+    ]
+
+    html_items = ""
+    for left, icon, size, color, dur, delay, opacity, anim in flakes:
+        html_items += (
+            f'<span class="snow-item" style="'
+            f'left:{left}%; font-size:{size}px; color:{color}; '
+            f'opacity:{opacity}; animation:{anim} {dur}s linear {delay}s infinite;'
+            f'">{icon}</span>'
+        )
+
+    css = """<style>
+.snow-layer {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 999;
+    pointer-events: none;
+    overflow: hidden;
+    contain: strict;
+}
+.snow-item {
+    position: absolute;
+    top: -10vh;
+    user-select: none;
+    will-change: transform;
+}
+@keyframes snowLeft {
+    0%   { transform: translate3d(0, -10vh, 0); }
+    50%  { transform: translate3d(-14px, 55vh, 0); }
+    100% { transform: translate3d(6px, 118vh, 0); }
+}
+@keyframes snowRight {
+    0%   { transform: translate3d(0, -10vh, 0); }
+    50%  { transform: translate3d(14px, 55vh, 0); }
+    100% { transform: translate3d(-6px, 118vh, 0); }
+}
+</style>"""
+
+    st.markdown(f'{css}\n<div class="snow-layer">{html_items}</div>', unsafe_allow_html=True)
+
+WISH_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wishes.json")
+
+def load_wishes():
+    if not os.path.exists(WISH_FILE):
+        return []
+    try:
+        with open(WISH_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return []
+
+def save_wish(pesan):
+    wishes = load_wishes()
+    wib_now = datetime.now(timezone(timedelta(hours=7))).strftime("%d %b %Y, %H:%M WIB")
+    wishes.insert(0, {
+        "waktu": wib_now,
+        "pesan": pesan,
+        "done": False,
+    })
+    with open(WISH_FILE, "w", encoding="utf-8") as f:
+        json.dump(wishes, f, ensure_ascii=False, indent=2)
+
+def toggle_wish(idx, widget_key):
+    wishes = load_wishes()
+    if 0 <= idx < len(wishes):
+        wishes[idx]["done"] = bool(st.session_state.get(widget_key, False))
+        with open(WISH_FILE, "w", encoding="utf-8") as f:
+            json.dump(wishes, f, ensure_ascii=False, indent=2)
+
+def delete_wish(idx):
+    wishes = load_wishes()
+    if 0 <= idx < len(wishes):
+        wishes.pop(idx)
+        with open(WISH_FILE, "w", encoding="utf-8") as f:
+            json.dump(wishes, f, ensure_ascii=False, indent=2)
+    for k in [k for k in st.session_state if k.startswith("wish_chk_")]:
+        del st.session_state[k]
 
 # ==========================================
 # ATUR PASSWORD & TEKS COVER DI SINI
@@ -435,16 +586,24 @@ else:
     if "selected_date" not in st.session_state:
         st.session_state.selected_date = None
 
-    # LAGU 
+    # LAGU, BACKGROUND & ORNAMEN
     _, col_audio, _ = st.columns([1, 2.2, 1])
-    with col_audio:
-        st.audio("Mari Bercerita (feat. Ichamalia).mp3", format="audio/mpeg", autoplay=True, loop=True)
-
-    # WALLPAPER SLIDESHOW
-    set_bg_slideshow(["Miguayya1.jpg", "Miguayya2.jpg", "Miguayya3.jpg", "Miguayya4.jpg", "Miguayya5.jpg", "Miguayya6.jpg", "Miguayya7.jpg", "Miguayya8.jpg", "Miguayya9.jpg", "Miguayya10.jpg", "Miguayya11.jpg", "Miguayya12.jpg", "Miguayya13.jpg"], durasi_per_foto=5)
-
-    # ORNAMEN DAN HIASAN 
-    add_falling_ornaments()
+    if st.session_state.selected_date == "25_des_2026":
+        with col_audio:
+            lagu_natal = "BeepBeep(CarolRemix).mp3"  
+            if os.path.exists(lagu_natal):
+                st.audio(lagu_natal, format="audio/mpeg", autoplay=True, loop=True)
+            else:
+                st.warning(f'File "{lagu_natal}" belum ketemu di folder yang sama.')
+        set_christmas_bg("UnderTheMistletoe.jpg") 
+        add_falling_snow()
+    else:
+        with col_audio:
+            st.audio("Mari Bercerita (feat. Ichamalia).mp3", format="audio/mpeg", autoplay=True, loop=True)
+        # WALLPAPER SLIDESHOW
+        set_bg_slideshow(["Miguayya1.jpg", "Miguayya2.jpg", "Miguayya3.jpg", "Miguayya4.jpg", "Miguayya5.jpg", "Miguayya6.jpg", "Miguayya7.jpg", "Miguayya8.jpg", "Miguayya9.jpg", "Miguayya10.jpg", "Miguayya11.jpg", "Miguayya12.jpg", "Miguayya13.jpg"], durasi_per_foto=5)
+        # ORNAMEN DAN HIASAN
+        add_falling_ornaments()
 
     # TAMPILAN PILIH TANGGAL
     wib = timezone(timedelta(hours=7))
@@ -452,6 +611,9 @@ else:
     tgl_buka_24 = date(2026, 12, 24)
     unlocked_24 = hari_ini >= tgl_buka_24
     sisa_hari_24 = (tgl_buka_24 - hari_ini).days
+    tgl_buka_25 = date(2026, 12, 25)
+    unlocked_25 = hari_ini >= tgl_buka_25
+    sisa_hari_25 = (tgl_buka_25 - hari_ini).days
     
     if st.session_state.selected_date is None:
         st.markdown('<div class="pick-header">PICK A DATE</div>', unsafe_allow_html=True)
@@ -470,6 +632,16 @@ else:
                 label_24 = f"🔒 24 Desember 2026"
             if st.button(label_24, key="btn_des_2026", disabled=not unlocked_24, use_container_width=True):
                 st.session_state.selected_date = "24_des_2026"
+                st.rerun()
+
+            if unlocked_25:
+                label_25 = "25 Desember 2026"
+            elif sisa_hari_25 == 1:
+                label_25 = "🔒 25 Desember 2026"
+            else:
+                label_25 = f"🔒 25 Desember 2026"
+            if st.button(label_25, key="btn_xmas_2026", disabled=not unlocked_25, use_container_width=True):
+                st.session_state.selected_date = "25_des_2026"
                 st.rerun()
 
             st.button("🔒  Coming Soon", key="btn_coming_soon", disabled=True, use_container_width=True)
@@ -548,7 +720,7 @@ else:
             ".wrap-photo img{max-width:220px;max-height:220px;border-radius:2px;display:block;object-fit:contain;}"
             ".wrap-photo-empty{border:2px dashed #FECDD3;border-radius:12px;padding:18px 24px;"
             "color:#9F1239;font-size:0.85rem;margin:10px 0;}"
-            ".wrap-step{text-align:center;color:#9F1239;font-size:0.82rem;font-weight:600;padding-top:9px;}"
+            ".wrap-step{text-align:center;color:#9F1239;font-size:0.82rem;font-weight:600;padding:0;margin:0;line-height:1.2;}"
             ".wrap-ss{background:#FFFFFF;padding:6px;border-radius:14px;"
             "border:1px solid #FECDD3;box-shadow:0 8px 20px rgba(190,18,60,0.10);"
             "margin:10px 0;max-width:100%;}"
@@ -568,6 +740,30 @@ else:
             ".wrap-duo-tag{font-size:0.72rem;font-weight:700;letter-spacing:0.06em;"
             "text-transform:uppercase;color:#E11D48;margin-top:8px;line-height:1.25;}"
             ".wrap-duo-note{font-size:0.76rem;color:#57534E;margin-top:3px;line-height:1.3;}"
+            # Rapikan posisi vertikal tombol Prev / angka / Next (desktop & HP)
+            "[data-testid='stHorizontalBlock']:has(.wrap-step):not(:has(.wrap-card)){"
+            "align-items:center !important;}"
+            "[data-testid='stHorizontalBlock']:has(.wrap-step):not(:has(.wrap-card)) div.stButton>button{"
+            "margin-bottom:0 !important;}"
+            "[data-testid='stHorizontalBlock']:has(.wrap-step):not(:has(.wrap-card))>div:has(.wrap-step),"
+            "[data-testid='stHorizontalBlock']:has(.wrap-step):not(:has(.wrap-card))>[data-testid='stColumn']:has(.wrap-step){"
+            "align-self:center !important;justify-content:center !important;}"
+            # Khusus HP: tetap sejajar 1 baris kayak desktop & tombol diperkecil
+            "@media (max-width:720px){"
+            "[data-testid='stHorizontalBlock']:has(.wrap-step):not(:has(.wrap-card)){"
+            "display:flex !important;flex-direction:row !important;flex-wrap:nowrap !important;"
+            "justify-content:space-between !important;gap:8px !important;}"
+            "[data-testid='stHorizontalBlock']:has(.wrap-step):not(:has(.wrap-card))>div,"
+            "[data-testid='stHorizontalBlock']:has(.wrap-step):not(:has(.wrap-card))>[data-testid='stColumn']{"
+            "flex:1 1 0% !important;width:auto !important;min-width:0 !important;}"
+            "[data-testid='stHorizontalBlock']:has(.wrap-step):not(:has(.wrap-card))>div:has(.wrap-step),"
+            "[data-testid='stHorizontalBlock']:has(.wrap-step):not(:has(.wrap-card))>[data-testid='stColumn']:has(.wrap-step){"
+            "flex:0 0 54px !important;width:54px !important;min-width:54px !important;}"
+            "[data-testid='stHorizontalBlock']:has(.wrap-step):not(:has(.wrap-card)) div.stButton>button{"
+            "padding:0.6rem 0.4rem !important;font-size:0.86rem !important;"
+            "border-radius:12px !important;white-space:nowrap !important;}"
+            ".wrap-step{font-size:0.78rem !important;white-space:nowrap !important;}"
+            "}"
             "</style>",
             unsafe_allow_html=True,
         )
@@ -635,7 +831,7 @@ else:
         hari_ini = datetime.now(wib).date()
 
         tgl_jadian = date(2026, 10, 24)
-        tgl_kenal = date(2026, 7, 1)  # ganti tanggal pas awal chat di Juli
+        tgl_kenal = date(2026, 7, 18)  
 
         # Pakai max() biar kalau dicek/dibuka sebelum 24 Des tetap minimal 61 hari
         tgl_hitung = max(hari_ini, date(2026, 12, 24))
@@ -644,7 +840,6 @@ else:
         months_known = (tgl_hitung.year - tgl_kenal.year) * 12 + (tgl_hitung.month - tgl_kenal.month)
         if tgl_hitung.day < tgl_kenal.day:
             months_known -= 1
-
 
         slides = [
             {
@@ -692,12 +887,12 @@ else:
                     '<div class="wrap-timeline">'
                     '<div class="wrap-tl-item"><b>July 18</b> — The day we met</div>'
                     '<div class="wrap-tl-item"><b>August 12</b> — Our first manips</div>'
-                    '<div class="wrap-tl-item"><b>September 24</b> — Perhaps, the very first thing that we feel real</div>'
-                    '<div class="wrap-tl-item"><b>October 9</b> — Our firsts real "Sayang"</div>'
+                    '<div class="wrap-tl-item"><b>September 24</b> — Perhaps, the very first thing that we felt real</div>'
+                    '<div class="wrap-tl-item"><b>October 9</b> — Maybe our first real "Sayang"</div>'
                     '<div class="wrap-tl-item"><b>October 24</b> — The day we officially becoming Us</div>'
                     '<div class="wrap-tl-item"><b>November 2</b> — The day we first did it</div>'
                     '<div class="wrap-tl-item"><b>November 24</b> — Marked of our first month together</div>'
-                    '<div class="wrap-tl-item"><b>November 25</b> — Possibly the day I feel how big your love actually is</div>'
+                    '<div class="wrap-tl-item"><b>November 25</b> — Possibly the day I felt how big your love actually is</div>'
                     '<div class="wrap-tl-item"><b>December 18</b> — Probably the day I realized how I truly meant for you</div>'
                     '<div class="wrap-tl-item"><b>December 24</b> — Marked of our second month together</div>'
                     '</div>'
@@ -790,5 +985,173 @@ else:
                         st.session_state.wrap_slide += 1
                         st.rerun()
                 else:
-                    if st.button("Celebrate ✨", key="wrap_done", use_container_width=True):
+                    if st.button("Now celebrate with me", key="wrap_done", use_container_width=True):
                         st.balloons()
+    
+    # TAMPILAN ISI TANGGAL 25 DESEMBER 2026
+    elif st.session_state.selected_date == "25_des_2026":
+        if st.button("← Kembali", key="btn_back_xmas"):
+            st.session_state.selected_date = None
+            st.rerun()
+
+        # CSS khusus halaman Natal
+        st.markdown(
+            "<style>"
+            ".xmas-card{background:rgba(255,255,255,0.92);border:1px solid #FECDD3;"
+            "border-radius:22px;padding:24px 22px;margin:10px 0 18px 0;"
+            "box-shadow:0 12px 28px rgba(15,23,42,0.16);}"
+            ".xmas-kicker{font-size:0.74rem;font-weight:700;letter-spacing:0.16em;"
+            "text-transform:uppercase;color:#BE123C !important;text-align:center;margin-bottom:6px;}"
+            ".xmas-title{font-family:'Playfair Display',Georgia,serif;font-size:1.7rem;"
+            "font-weight:700;color:#1C1917 !important;text-align:center;line-height:1.25;margin-bottom:14px;}"
+            ".xmas-letter{font-size:0.95rem;color:#292524 !important;line-height:1.75;text-align:left;}"
+            ".xmas-letter p{margin:0 0 12px 0;color:#292524 !important;}"
+            ".xmas-sign{margin-top:16px;font-family:'Playfair Display',Georgia,serif;"
+            "font-size:1rem;font-weight:700;color:#9F1239 !important;text-align:right;}"
+            ".xmas-box-head{text-align:center;margin-bottom:10px;}"
+            ".xmas-box-title{font-family:'Playfair Display',Georgia,serif;font-size:1.3rem;"
+            "font-weight:700;color:#1C1917 !important;margin-bottom:4px;}"
+            ".xmas-box-sub{font-size:0.86rem;color:#57534E !important;line-height:1.5;}"
+            "[data-testid='stForm']{background:rgba(255,255,255,0.92) !important;"
+            "border:1px solid #FECDD3 !important;border-radius:22px !important;"
+            "padding:20px 18px !important;box-shadow:0 12px 28px rgba(15,23,42,0.16) !important;}"
+            "[data-testid='stForm'] label p{color:#292524 !important;font-weight:600 !important;font-size:0.88rem !important;}"
+            "[data-testid='stForm'] div.stFormSubmitButton>button p{color:#FFFFFF !important;}"
+            ".xmas-wish-list-title{font-family:'Playfair Display',Georgia,serif;font-size:1.2rem;"
+            "font-weight:700;color:#FFFFFF !important;text-align:center;margin:20px 0 10px 0;"
+            "text-shadow:0 2px 8px rgba(15,23,42,0.45);}"
+                        ".xmas-wish-card{padding:0;margin:0;text-align:left;background:transparent;}"
+            ".xmas-wish-meta{font-size:0.74rem;color:#78716C;margin-bottom:5px;}"
+            ".xmas-wish-msg{font-size:0.95rem;color:#292524;line-height:1.55;margin:0;word-break:break-word;}"
+            ".xmas-wish-card.done .xmas-wish-msg{text-decoration:line-through;color:#78716C;}"
+            ".xmas-wish-badge{display:inline-block;background:#DCFCE7;color:#047857;"
+            "font-size:0.68rem;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px;}"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card)){"
+            "background:rgba(255,255,255,0.92) !important;border-left:4px solid #FB7185 !important;"
+            "border-radius:14px !important;padding:12px 14px !important;margin-bottom:10px !important;"
+            "box-shadow:0 8px 20px rgba(15,23,42,0.12) !important;"
+            "display:flex !important;flex-direction:row !important;flex-wrap:nowrap !important;"
+            "align-items:center !important;justify-content:space-between !important;gap:10px !important;}"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card.done):not(:has(.xmas-card)){"
+            "border-left-color:#10B981 !important;background:rgba(248,250,252,0.88) !important;}"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card))>div:nth-child(1),"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card))>[data-testid='stColumn']:nth-child(1){"
+            "flex:0 0 26px !important;width:26px !important;min-width:26px !important;max-width:26px !important;}"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card))>div:nth-child(2),"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card))>[data-testid='stColumn']:nth-child(2){"
+            "flex:1 1 auto !important;width:auto !important;min-width:0 !important;}"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card))>div:nth-child(3),"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card))>[data-testid='stColumn']:nth-child(3){"
+            "flex:0 0 34px !important;width:34px !important;min-width:34px !important;max-width:34px !important;"
+            "margin-left:auto !important;display:flex !important;justify-content:flex-end !important;}"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card)) [data-testid='stElementContainer'],"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card)) [data-testid='stCheckbox'],"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card)) [data-testid='stCheckbox'] label,"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card)) .stButton{"
+            "margin:0 !important;padding:0 !important;min-height:0 !important;}"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card)) div.stButton>button{"
+            "width:32px !important;height:32px !important;min-width:32px !important;min-height:32px !important;"
+            "padding:0 !important;margin:0 !important;border:none !important;"
+            "background:transparent !important;box-shadow:none !important;"
+            "border-radius:8px !important;font-size:1rem !important;line-height:1 !important;"
+            "display:flex !important;align-items:center !important;justify-content:center !important;}"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card)) div.stButton>button:hover{"
+            "background:#FEE2E2 !important;border:none !important;transform:none !important;box-shadow:none !important;}"
+            "[data-testid='stHorizontalBlock']:has(.xmas-wish-card):not(:has(.xmas-card)) div.stButton>button p{"
+            "margin:0 !important;line-height:1 !important;}"
+            ".xmas-wish-empty{background:rgba(255,255,255,0.78);border:1.5px dashed #FECDD3;"
+            "border-radius:14px;padding:14px;text-align:center;font-size:0.86rem;color:#57534E;}"
+            "</style>",
+            unsafe_allow_html=True,
+        )
+
+        _, col_xmas, _ = st.columns([1, 2.2, 1])
+        with col_xmas:
+            # --- 1) LETTER SINGKAT ---
+            st.markdown(
+                '<div class="xmas-card">'
+                '<div class="xmas-kicker">25 December 2026 • Miguel’s Note</div>'
+                '<div class="xmas-title">Teruntuk Alaia Romanovna</div>'
+                '<div class="xmas-letter">'
+                '<p>Sayangku,</p>'
+                '<p>Ending this year with you feels like the warmest gift I could ask for. '
+                'So I’d like to thank you for bringing so much laughter, maybe even more than you realized. All gombal aside, baby I am lucky to be yours.</p>'
+                '<p>Nah jujur, aku nggak tahu hadiah apa yang paling pas buat kamu di hari ini, apalagi ini sebenernya tiba-tiba aku siapin nya, so I made this little corner just for you. '
+                'Disini tulis aja apa pun yang lagi kamu pengenin, entah itu hal kecil, date idea, '
+                'atau wish kamu buat kita. Nanti pesannya bakal langsung nempel di papan bawah biar bisa aku baca pas aku buka web ini.</p>'
+                '<p>Akhir kata mungkin let’s cheers. Here’s to us still holding each other, to our love, and many more quiet, happy moments ahead.</p>'
+                '</div>'
+                '<div class="xmas-sign">Yours, </p> Miguel Corberó</div>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+
+            # --- 2) KOTAK WISH -> SIMPAN & LANGSUNG TAMPIL ---
+            with st.form("xmas_wish_form", clear_on_submit=True):
+                st.markdown(
+                    '<div class="xmas-box-head">'
+                    '<div class="xmas-box-title">Your Christmas Wish Box</div>'
+                    '<div class="xmas-box-sub">Tulis wish, request, atau saran buat aku/kita. '
+                    'Semua yang kamu tulis bakal nempel di papan bawah ini.</div>'
+                    '</div>',
+                    unsafe_allow_html=True,
+                )
+
+                wish_text = st.text_area(
+                    "Tulis wish atau pesan kamu di sini",
+                    placeholder="Misal: pengen peluk, lagi mau manja, atau ada hal yang pengen kamu ceritain...",
+                    height=120,
+                )
+                submitted_wish = st.form_submit_button("Simpan Wish", use_container_width=True)
+
+                if submitted_wish:
+                    if not wish_text.strip():
+                        st.warning("Isi dulu wish atau pesannya ya, Sayang.")
+                    else:
+                        save_wish(wish_text.strip())
+                        st.success("Wish kamu sudah tersimpan di bawah, hubungi admin (aku) kalau ga dibaca")
+                        st.balloons()
+
+            # --- 3) PAPAN WISH YANG SUDAH MASUK ---
+            wishes = load_wishes()
+            st.markdown('<div class="xmas-wish-list-title">Ayya\'s Wish Board</div>', unsafe_allow_html=True)
+            if not wishes:
+                st.markdown(
+                    '<div class="xmas-wish-empty">Belum ada wish nih. Tulis wish pertamamu di kotak atas ya!</div>',
+                    unsafe_allow_html=True,
+                )
+            else:
+                for i, w in enumerate(wishes):
+                    is_done = bool(w.get("done", False))
+                    chk_key = f"wish_chk_{len(wishes) - 1 - i}"
+                    safe_waktu = html.escape(w.get("waktu", ""))
+                    safe_msg = html.escape(w.get("pesan", "")).replace("\n", "<br>")
+                    done_cls = " done" if is_done else ""
+                    badge_html = '<span class="xmas-wish-badge">✓ Done</span>' if is_done else ""
+
+                    c_chk, c_card, c_del = st.columns([1, 8, 1])
+                    with c_chk:
+                        st.checkbox(
+                            "Tandai selesai",
+                            value=is_done,
+                            key=chk_key,
+                            label_visibility="collapsed",
+                            on_change=toggle_wish,
+                            args=(i, chk_key),
+                        )
+                    with c_card:
+                        st.markdown(
+                            f'<div class="xmas-wish-card{done_cls}">'
+                            f'<div class="xmas-wish-meta">{safe_waktu}{badge_html}</div>'
+                            f'<div class="xmas-wish-msg">{safe_msg}</div>'
+                            f'</div>',
+                            unsafe_allow_html=True,
+                        )
+                    with c_del:
+                        st.button(
+                            "🗑️",
+                            key=f"wish_del_{len(wishes) - 1 - i}",
+                            help="Hapus wish ini",
+                            on_click=delete_wish,
+                            args=(i,),
+                        )
