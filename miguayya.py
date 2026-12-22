@@ -769,13 +769,25 @@ else:
         )
 
         # Foto untuk Slide 5 (ganti sesuai nama file foto favorit kalian)
-        foto_favorit = "Miguayya1.jpg"
+        BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+        foto_favorit = os.path.join(BASE_DIR, "Miguayya1.jpg")
         if os.path.exists(foto_favorit):
             b64_fav = img_to_base64(foto_favorit)
             foto_html = f'<div class="wrap-photo"><img src="{b64_fav}" alt="favorite moment"></div>'
         else:
-            foto_html = '<div class="wrap-photo-empty">Ganti nama file di variabel foto_favorit</div>'
+            file_gambar = sorted(
+                f for f in os.listdir(BASE_DIR)
+                if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
+            )
+            foto_html = (
+                f'<div class="wrap-photo-empty">'
+                f'Nggak ketemu: {html.escape(os.path.basename(foto_favorit))}<br>'
+                f'Folder dicek: {html.escape(BASE_DIR)}<br>'
+                f'File yang ada: {html.escape(", ".join(file_gambar))}'
+                f'</div>'
+            )
 
+        
         # Screenshot pas awal kenal (sesuaikan nama file & ekstensinya: .png/.jpg)
         ss_awal = "ScreenshotAwalKenal.jpg"
         if os.path.exists(ss_awal):
