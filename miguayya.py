@@ -1091,7 +1091,7 @@ else:
             with st.form("xmas_wish_form", clear_on_submit=True):
                 st.markdown(
                     '<div class="xmas-box-head">'
-                    '<div class="xmas-box-title">Your Wish Box</div>'
+                    '<div class="xmas-box-title">Ayyang\'s Wish Box</div>'
                     '<div class="xmas-box-sub">Tulis wish, request, atau saran buat aku/kita. '
                     'Semua yang kamu tulis bakal nempel di papan bawah ini.</div>'
                     '</div>',
