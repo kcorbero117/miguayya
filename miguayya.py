@@ -601,7 +601,7 @@ else:
         with col_audio:
             st.audio("Mari Bercerita (feat. Ichamalia).mp3", format="audio/mpeg", autoplay=True, loop=True)
         # WALLPAPER SLIDESHOW
-        set_bg_slideshow(["Miguayya1.jpg", "Miguayya2.jpg", "Miguayya3.jpg", "Miguayya4.jpg", "Miguayya5.jpg", "Miguayya6.jpg", "Miguayya7.jpg", "Miguayya8.jpg", "Miguayya9.jpg", "Miguayya10.jpg", "Miguayya11.jpg", "Miguayya12.jpg", "Miguayya13.jpg"], durasi_per_foto=5)
+        set_bg_slideshow(["Miguayya1.JPG", "Miguayya2.jpg", "Miguayya3.JPG", "Miguayya4.jpg", "Miguayya5.jpg", "Miguayya6.jpg", "Miguayya7.jpg", "Miguayya8.png", "Miguayya9.jpg", "Miguayya10.jpg", "Miguayya11.jpg", "Miguayya12.jpg", "Miguayya13.jpg"], durasi_per_foto=5)
         # ORNAMEN DAN HIASAN
         add_falling_ornaments()
 
@@ -770,24 +770,13 @@ else:
 
         # Foto untuk Slide 5 (ganti sesuai nama file foto favorit kalian)
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-        foto_favorit = os.path.join(BASE_DIR, "Miguayya1.jpg")
+        foto_favorit = os.path.join(BASE_DIR, "Miguayya1.JPG")
         if os.path.exists(foto_favorit):
             b64_fav = img_to_base64(foto_favorit)
             foto_html = f'<div class="wrap-photo"><img src="{b64_fav}" alt="favorite moment"></div>'
         else:
-            file_gambar = sorted(
-                f for f in os.listdir(BASE_DIR)
-                if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
-            )
-            foto_html = (
-                f'<div class="wrap-photo-empty">'
-                f'Nggak ketemu: {html.escape(os.path.basename(foto_favorit))}<br>'
-                f'Folder dicek: {html.escape(BASE_DIR)}<br>'
-                f'File yang ada: {html.escape(", ".join(file_gambar))}'
-                f'</div>'
-            )
+            foto_html = '<div class="wrap-photo-empty">Ganti nama file di variabel foto_favorit</div>'
 
-        
         # Screenshot pas awal kenal (sesuaikan nama file & ekstensinya: .png/.jpg)
         ss_awal = "ScreenshotAwalKenal.jpg"
         if os.path.exists(ss_awal):
