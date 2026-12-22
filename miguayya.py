@@ -1092,14 +1092,14 @@ else:
                 st.markdown(
                     '<div class="xmas-box-head">'
                     '<div class="xmas-box-title">Ayyang\'s Wish Box</div>'
-                    '<div class="xmas-box-sub">Tulis wish, request, atau saran buat aku/kita. '
+                    '<div class="xmas-box-sub">Tempat pacarku menuliskan wish, request, atau saran apapun buat aku/kita. '
                     'Semua yang kamu tulis bakal nempel di papan bawah ini.</div>'
                     '</div>',
                     unsafe_allow_html=True,
                 )
 
                 wish_text = st.text_area(
-                    "Tulis wish atau pesan kamu di sini",
+                    "Ketik disini ya",
                     placeholder="Misal: pengen peluk, lagi mau manja, atau ada hal yang pengen kamu ceritain...",
                     height=120,
                 )
