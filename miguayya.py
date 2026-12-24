@@ -4,6 +4,8 @@ import base64
 from datetime import date, datetime, timedelta, timezone
 import html
 import json
+from io import BytesIO
+from PIL import Image, ImageOps
 
 st.set_page_config(
     page_title="For You 💌",
@@ -12,20 +14,35 @@ st.set_page_config(
 )
 
 @st.cache_data
-def img_to_base64(path):
-    ext = path.lower().rsplit(".", 1)[-1]
-    mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
-    with open(path, "rb") as f:
-        data = base64.b64encode(f.read()).decode("utf-8")
-    return f"data:{mime};base64,{data}"
+def img_to_base64(path, max_size=1200, quality=78):
+    with Image.open(path) as img:
+        img = ImageOps.exif_transpose(img)
+        if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+            bg = Image.new("RGB", img.size, (255, 255, 255))
+            rgba = img.convert("RGBA")
+            bg.paste(rgba, mask=rgba.split()[3])
+            img = bg
+        elif img.mode != "RGB":
+            img = img.convert("RGB")
+        img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=quality, optimize=True)
+        data = base64.b64encode(buf.getvalue()).decode("utf-8")
+    return f"data:image/jpeg;base64,{data}"
 
-def set_bg_slideshow(photo_list, durasi_per_foto=5, fade_detik=1):
-    valid_photos = [p for p in photo_list if os.path.exists(p)]
+@st.cache_data
+def _build_bg_slideshow_html(photo_tuple, durasi_per_foto=5, fade_detik=1):
+    if not photo_tuple:
+        return (
+            "<style>"
+            ".stApp, [data-testid='stAppViewContainer'], [data-testid='stMain'], [data-testid='stHeader'] { background: transparent !important; }"
+            ".bg-pastel { position: fixed; inset: 0; z-index: -2; pointer-events: none; background: linear-gradient(135deg, #FFF0F3 0%, #FFF8EB 100%); }"
+            "</style>"
+            '<div class="bg-pastel"></div>'
+        )
 
-    # Simpan base64 sekali saja biar lebih ringan & nggak baca file dua kali
-    b64_map = {p: img_to_base64(p) for p in valid_photos}
+    b64_map = {p: img_to_base64(p, max_size=600, quality=60) for p in photo_tuple}
 
-    # 4 posisi frame Polaroid untuk DESKTOP (2 di kiri, 2 di kanan)
     slot_styles = [
         "top: 5%; left: 3%; --rot: -6deg; align-items: flex-start;",
         "top: 5%; right: 3%; --rot: 6deg; align-items: flex-start;",
@@ -33,13 +50,12 @@ def set_bg_slideshow(photo_list, durasi_per_foto=5, fade_detik=1):
         "bottom: 5%; right: 5%; --rot: -5deg; align-items: flex-end;",
     ]
 
-    # Bagi foto ke 4 slot desktop
-    slots = [[] for _ in range(len(slot_styles))]
-    for idx, photo in enumerate(valid_photos):
-        slots[idx % len(slot_styles)].append(photo)
+    n = len(photo_tuple)
+    slots = [[] for _ in range(4)]
+    for idx, photo in enumerate(photo_tuple):
+        slots[idx % 4].append(photo)
 
-    # Kalau cuma 1 atau 2 foto, taruh di tengah kiri/kanan biar seimbang
-    if len(valid_photos) in (1, 2):
+    if n in (1, 2):
         slot_styles[0] = "top: 50%; left: 4%; transform: translateY(-50%) rotate(-5deg); align-items: center;"
         slot_styles[1] = "top: 50%; right: 4%; transform: translateY(-50%) rotate(5deg); align-items: center;"
 
@@ -64,93 +80,86 @@ def set_bg_slideshow(photo_list, durasi_per_foto=5, fade_detik=1):
                 f"}}"
             )
 
-    # 1) HTML untuk DESKTOP (4 Polaroid pojok)
-    slots_html = ""
-    for s_idx, group in enumerate(slots):
-        if not group:
-            continue
-        m = len(group)
-        ensure_keyframe(m)
-        cards_html = ""
-        for j, photo in enumerate(group):
-            b64 = b64_map[photo]
-            if m == 1:
-                anim_style = "opacity: 1;"
-            else:
-                total_dur = m * durasi_per_foto
-                delay = (j * durasi_per_foto) - fade_d
-                anim_style = f"opacity: 0; animation: fadeSlide{m} {total_dur}s ease-in-out {delay}s infinite;"
-            cards_html += (
-                f'<div class="polaroid-card" style="{anim_style}">'
-                f'<div class="polaroid-tape"></div>'
-                f'<img src="{b64}" alt="foto">'
-                f'</div>'
-            )
-        slots_html += f'<div class="polaroid-slot" style="{slot_styles[s_idx]}">{cards_html}</div>'
-
-    # 2) HTML untuk HP (wallpaper fullscreen gantian 1 per 1)
-    n = len(valid_photos)
     ensure_keyframe(n)
-    mobile_slides_html = ""
-    for i, photo in enumerate(valid_photos):
-        b64 = b64_map[photo]
-        if n == 1:
-            anim_style = "opacity: 1;"
+    cards_html = ""
+    for idx, photo in enumerate(photo_tuple):
+        s_idx = idx % 4
+        m = len(slots[s_idx])
+        j = idx // 4
+        ensure_keyframe(m)
+
+        if m == 1:
+            d_vars = "--d-name:none;--d-dur:0s;--d-delay:0s;--d-op:1;"
         else:
-            total_dur = n * durasi_per_foto
-            delay = (i * durasi_per_foto) - fade_d
-            anim_style = f"opacity: 0; animation: fadeSlide{n} {total_dur}s ease-in-out {delay}s infinite;"
-        mobile_slides_html += (
-            f'<div class="mobile-bg-slide" style="background-image: url(\'{b64}\'); {anim_style}"></div>'
+            d_dur = m * durasi_per_foto
+            d_delay = (j * durasi_per_foto) - fade_d
+            d_vars = f"--d-name:fadeSlide{m};--d-dur:{d_dur}s;--d-delay:{d_delay}s;--d-op:0;"
+
+        if n == 1:
+            m_vars = "--m-name:none;--m-dur:0s;--m-delay:0s;--m-op:1;"
+        else:
+            m_dur = n * durasi_per_foto
+            m_delay = (idx * durasi_per_foto) - fade_d
+            m_vars = f"--m-name:fadeSlide{n};--m-dur:{m_dur}s;--m-delay:{m_delay}s;--m-op:0;"
+
+        cards_html += (
+            f'<div class="bg-photo" style="{slot_styles[s_idx]}{d_vars}{m_vars}">'
+            f'<div class="polaroid-inner">'
+            f'<div class="polaroid-tape"></div>'
+            f'<img src="{b64_map[photo]}" decoding="async" alt="">'
+            f'</div>'
+            f'</div>'
         )
 
-    css = (
+    return (
         "<style>"
         f"{keyframes_css}"
         ".stApp, [data-testid='stAppViewContainer'], [data-testid='stMain'], [data-testid='stHeader'] { background: transparent !important; }"
         ".bg-pastel { position: fixed; inset: 0; z-index: -2; pointer-events: none; background: linear-gradient(135deg, #FFF0F3 0%, #FFF8EB 100%); }"
-        # Desktop: 4 Polaroid di pojok
-        ".polaroid-layer { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }"
-        ".polaroid-slot { position: fixed; width: 215px; height: 250px; display: flex; justify-content: center; transform: rotate(var(--rot, 0deg)); }"
-        ".polaroid-card { position: absolute; background: #FFFFFF; padding: 10px 10px 28px 10px; border-radius: 4px; box-shadow: 0 12px 28px rgba(190, 18, 60, 0.14), 0 3px 8px rgba(0, 0, 0, 0.08); }"
-        ".polaroid-card img { display: block; width: auto; height: auto; max-width: 190px; max-height: 200px; border-radius: 2px; object-fit: contain; }"
-        ".polaroid-tape { position: absolute; top: -10px; left: 50%; transform: translateX(-50%) rotate(-2deg); width: 58px; height: 18px; background: rgba(251, 207, 232, 0.72); border-radius: 2px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }"
-        # HP: default disembunyikan di desktop
-        ".mobile-bg-slideshow { display: none; position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }"
-        ".mobile-bg-slide { position: absolute; inset: 0; background-size: cover; background-position: center 20%; background-repeat: no-repeat; will-change: opacity; }"
-        ".mobile-bg-overlay { position: absolute; inset: 0; background: linear-gradient(135deg, rgba(255, 240, 243, 0.48) 0%, rgba(255, 248, 235, 0.48) 100%); }"
-        # Tablet: Polaroid diperkecil
-        "@media (max-width: 1050px) { .polaroid-slot { width: 145px; height: 185px; } .polaroid-card { padding: 7px 7px 20px 7px; } .polaroid-card img { max-width: 130px; max-height: 150px; } .polaroid-tape { width: 42px; height: 13px; top: -7px; } }"
-        # HP (<= 720px): sembunyikan Polaroid, tampilkan wallpaper 1 per 1
-        "@media (max-width: 720px) { .polaroid-layer { display: none !important; } .mobile-bg-slideshow { display: block !important; } }"
+        ".bg-photo-layer { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; contain: strict; }"
+        ".bg-photo { position: absolute; width: 215px; height: 250px; display: flex; justify-content: center; "
+        "transform: rotate(var(--rot, 0deg)); opacity: var(--d-op, 0); "
+        "animation-name: var(--d-name); animation-duration: var(--d-dur); "
+        "animation-timing-function: ease-in-out; animation-delay: var(--d-delay); animation-iteration-count: infinite; }"
+        ".polaroid-inner { position: relative; background: #FFFFFF; padding: 10px 10px 28px 10px; border-radius: 4px; "
+        "box-shadow: 0 12px 28px rgba(190, 18, 60, 0.14), 0 3px 8px rgba(0, 0, 0, 0.08); }"
+        ".polaroid-inner img { display: block; width: auto; height: auto; max-width: 190px; max-height: 200px; border-radius: 2px; object-fit: contain; }"
+        ".polaroid-tape { position: absolute; top: -10px; left: 50%; transform: translateX(-50%) rotate(-2deg); width: 58px; height: 18px; "
+        "background: rgba(251, 207, 232, 0.72); border-radius: 2px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }"
+        ".mobile-bg-overlay { display: none; position: absolute; inset: 0; "
+        "background: linear-gradient(135deg, rgba(255, 240, 243, 0.48) 0%, rgba(255, 248, 235, 0.48) 100%); }"
+        "@media (max-width: 1050px) { .bg-photo { width: 145px; height: 185px; } .polaroid-inner { padding: 7px 7px 20px 7px; } "
+        ".polaroid-inner img { max-width: 130px; max-height: 150px; } .polaroid-tape { width: 42px; height: 13px; top: -7px; } }"
+        "@media (max-width: 720px) { "
+        ".bg-photo { top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; "
+        "width: 100% !important; height: 100% !important; transform: none !important; display: block !important; "
+        "opacity: var(--m-op, 0); animation-name: var(--m-name); "
+        "animation-duration: var(--m-dur); animation-delay: var(--m-delay); } "
+        ".polaroid-inner { width: 100%; height: 100%; padding: 0 !important; background: transparent !important; "
+        "border-radius: 0 !important; box-shadow: none !important; } "
+        ".polaroid-tape { display: none !important; } "
+        ".polaroid-inner img { width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; "
+        "object-fit: cover !important; object-position: center 20% !important; border-radius: 0 !important; } "
+        ".mobile-bg-overlay { display: block !important; } }"
         "</style>"
         '<div class="bg-pastel"></div>'
-        f'<div class="polaroid-layer">{slots_html}</div>'
-        f'<div class="mobile-bg-slideshow">{mobile_slides_html}<div class="mobile-bg-overlay"></div></div>'
+        f'<div class="bg-photo-layer">{cards_html}<div class="mobile-bg-overlay"></div></div>'
     )
-    st.markdown(css, unsafe_allow_html=True)
 
+def set_bg_slideshow(photo_list, durasi_per_foto=5, fade_detik=1):
+    valid_photos = tuple(p for p in photo_list if os.path.exists(p))
+    st.markdown(_build_bg_slideshow_html(valid_photos, durasi_per_foto, fade_detik), unsafe_allow_html=True)
 
 def add_falling_ornaments():
-
-    # (posisi kiri %, ikon, ukuran px, warna, durasi detik, delay detik, opacity, arah goyang)
     items = [
-        (4,  "♥", 15, "#FB7185", 11, -2,  0.55, "fallLeft"),
-        (10, "✦", 14, "#F59E0B", 14, -7,  0.50, "fallRight"),
-        (16, "♡", 18, "#F472B6", 13, -4,  0.60, "fallLeft"),
-        (22, "✧", 12, "#FBBF24", 16, -9,  0.55, "fallRight"),
-        (28, "♥", 13, "#FDA4AF", 12, -1,  0.55, "fallRight"),
-        (35, "✦", 11, "#F43F5E", 15, -11, 0.45, "fallLeft"),
-        (42, "♡", 16, "#FB7185", 14, -5,  0.50, "fallLeft"),
-        (48, "✧", 15, "#F59E0B", 17, -8,  0.45, "fallRight"),
-        (54, "♥", 14, "#F472B6", 12, -3,  0.55, "fallRight"),
-        (61, "✦", 13, "#FB7185", 15, -10, 0.50, "fallLeft"),
-        (68, "♡", 17, "#FDA4AF", 13, -6,  0.60, "fallLeft"),
-        (74, "✧", 14, "#FBBF24", 16, -2,  0.50, "fallRight"),
-        (81, "♥", 16, "#F43F5E", 11, -9,  0.50, "fallRight"),
-        (87, "✦", 12, "#F472B6", 14, -4,  0.55, "fallLeft"),
-        (93, "♡", 15, "#FB7185", 13, -7,  0.55, "fallRight"),
-        (97, "✧", 13, "#F59E0B", 15, -1,  0.45, "fallLeft"),
+        (6,  "♥", 15, "#FB7185", 12, -2, 0.55, "fallLeft"),
+        (19, "✦", 14, "#F59E0B", 15, -7, 0.50, "fallRight"),
+        (33, "♡", 17, "#F472B6", 13, -4, 0.58, "fallLeft"),
+        (47, "✧", 13, "#FBBF24", 16, -9, 0.50, "fallRight"),
+        (61, "♥", 14, "#FDA4AF", 12, -1, 0.55, "fallRight"),
+        (74, "✦", 13, "#F43F5E", 14, -5, 0.45, "fallLeft"),
+        (85, "♡", 16, "#FB7185", 13, -8, 0.52, "fallLeft"),
+        (94, "✧", 14, "#F59E0B", 15, -3, 0.48, "fallRight"),
     ]
 
     html_items = ""
@@ -171,35 +180,31 @@ def add_falling_ornaments():
     z-index: 999;
     pointer-events: none;
     overflow: hidden;
+    contain: strict;
 }
-
 .falling-item {
     position: absolute;
     top: -10vh;
     user-select: none;
     will-change: transform;
-    text-shadow: 0 2px 6px rgba(244, 63, 94, 0.18);
 }
 @keyframes fallLeft {
-    0%   { transform: translate3d(0, -10vh, 0) rotate(0deg); }
-    25%  { transform: translate3d(18px, 24vh, 0) rotate(12deg); }
-    50%  { transform: translate3d(-14px, 55vh, 0) rotate(-10deg); }
-    75%  { transform: translate3d(16px, 85vh, 0) rotate(10deg); }
-    100% { transform: translate3d(-8px, 118vh, 0) rotate(-15deg); }
+    0%   { transform: translate3d(0, -10vh, 0); }
+    50%  { transform: translate3d(-14px, 55vh, 0); }
+    100% { transform: translate3d(6px, 118vh, 0); }
 }
 @keyframes fallRight {
-    0%   { transform: translate3d(0, -10vh, 0) rotate(0deg); }
-    25%  { transform: translate3d(-18px, 24vh, 0) rotate(-12deg); }
-    50%  { transform: translate3d(14px, 55vh, 0) rotate(10deg); }
-    75%  { transform: translate3d(-14px, 85vh, 0) rotate(-10deg); }
-    100% { transform: translate3d(10px, 118vh, 0) rotate(15deg); }
+    0%   { transform: translate3d(0, -10vh, 0); }
+    50%  { transform: translate3d(14px, 55vh, 0); }
+    100% { transform: translate3d(-6px, 118vh, 0); }
 }
 </style>"""
 
     st.markdown(f'{css}\n<div class="falling-layer">{html_items}</div>', unsafe_allow_html=True)
+
 def set_christmas_bg(photo_path, overlay_opacity=0.18):
     if os.path.exists(photo_path):
-        b64 = img_to_base64(photo_path)
+        b64 = img_to_base64(photo_path, max_size=900, quality=68)
         bg_layer = (
             f'<div class="xmas-bg" style="background-image: url(\'{b64}\');"></div>'
             f'<div class="xmas-overlay" style="background: rgba(15, 23, 42, {overlay_opacity});"></div>'
@@ -318,11 +323,11 @@ def delete_wish(idx):
 # ==========================================
 # ATUR PASSWORD & TEKS COVER DI SINI
 # ==========================================
-COVER_PASSWORD = "Babyping"  # Ganti dengan tanggal jadian / kode rahasia kalian
+COVER_PASSWORD = "Babyping"  
 PASSWORD_HINT = "Aku save kamu pake nama apa?"
 PARTNER_NAME = "Ayya"
 
-# Custom CSS biar tampilannya aesthetic & bersih
+# Custom CSS Layar Lock
 st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap');
@@ -547,7 +552,7 @@ if "unlocked" not in st.session_state:
     st.session_state.unlocked = False
 
 # ==========================================
-# HALAMAN COVER (TERKUNCI)
+# HALAMAN COVER (LOCKED)
 # ==========================================
 if not st.session_state.unlocked:
     st.markdown(f"""
@@ -611,7 +616,7 @@ else:
     tgl_buka_24 = date(2026, 12, 24)
     unlocked_24 = hari_ini >= tgl_buka_24
     sisa_hari_24 = (tgl_buka_24 - hari_ini).days
-    tgl_buka_25 = date(2026, 12, 25)
+    tgl_buka_25 = date(2026, 12, 24)
     unlocked_25 = hari_ini >= tgl_buka_25
     sisa_hari_25 = (tgl_buka_25 - hari_ini).days
     
@@ -768,27 +773,27 @@ else:
             unsafe_allow_html=True,
         )
 
-        # Foto untuk Slide 5 (ganti sesuai nama file foto favorit kalian)
+        # Foto untuk Slide 5 (FOTO FAVORITE)
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-        foto_favorit = os.path.join(BASE_DIR, "Miguayya1.JPG")
-        if os.path.exists(foto_favorit):
-            b64_fav = img_to_base64(foto_favorit)
-            foto_html = f'<div class="wrap-photo"><img src="{b64_fav}" alt="favorite moment"></div>'
-        else:
-            foto_html = '<div class="wrap-photo-empty">Ganti nama file di variabel foto_favorit</div>'
 
-        # Screenshot pas awal kenal (sesuaikan nama file & ekstensinya: .png/.jpg)
-        ss_awal = "ScreenshotAwalKenal.jpg"
-        if os.path.exists(ss_awal):
-            b64_ss = img_to_base64(ss_awal)
-            ss_html = f'<div class="wrap-ss"><img src="{b64_ss}" alt="first chat"></div>'
-        else:
-            ss_html = '<div class="wrap-photo-empty">Ganti nama file di variabel ss_awal</div>'
+        def resolve_photo(filename):
+            if os.path.exists(filename):
+                return filename
+            full = os.path.join(BASE_DIR, filename)
+            return full if os.path.exists(full) else None
+
+        def make_fav_html(filename):
+            path = resolve_photo(filename)
+            if path:
+                b64_fav = img_to_base64(path, max_size=600, quality=60)
+                return f'<div class="wrap-photo"><img src="{b64_fav}" decoding="async" alt="favorite moment"></div>'
+            return '<div class="wrap-photo-empty">Ganti nama file di variabel foto_favorit</div>'
 
         def make_duo_card(filename, tag, note="", side="left"):
-            if os.path.exists(filename):
-                b64 = img_to_base64(filename)
-                media = f'<div class="wrap-duo-img"><img src="{b64}" alt="{tag}"></div>'
+            path = resolve_photo(filename)
+            if path:
+                b64 = img_to_base64(path, max_size=650, quality=72)
+                media = f'<div class="wrap-duo-img"><img src="{b64}" decoding="async" alt="{tag}"></div>'
             else:
                 media = f'<div class="wrap-photo-empty">"{filename}" belum ketemu</div>'
             note_html = f'<div class="wrap-duo-note">{note}</div>' if note else ""
@@ -811,10 +816,12 @@ else:
                     f'<div class="wrap-sub">{caption}</div>'
                 ),
             }
+
         def make_ss_html(filename, max_h=280):
-            if os.path.exists(filename):
-                b64 = img_to_base64(filename)
-                return f'<div class="wrap-ss"><img src="{b64}" style="max-height:{max_h}px;" alt="ss"></div>'
+            path = resolve_photo(filename)
+            if path:
+                b64 = img_to_base64(path, max_size=800, quality=72)
+                return f'<div class="wrap-ss"><img src="{b64}" decoding="async" style="max-height:{max_h}px;" alt="ss"></div>'
             return f'<div class="wrap-photo-empty">File "{filename}" belum ketemu</div>'
 
         def make_ss_slide(kicker, title, filename, caption, max_h=280):
@@ -824,17 +831,17 @@ else:
                     f'<div class="wrap-title">{title}</div>'
                     f'{make_ss_html(filename, max_h)}'
                     f'<div class="wrap-sub">{caption}</div>'
-                    ),
-                }
+                ),
+            }
 
-        # Hitung otomatis pakai waktu WIB (UTC+7), aman kalau nanti di-deploy
+        # Hitung otomatis pakai waktu WIB (UTC+7)
         wib = timezone(timedelta(hours=7))
         hari_ini = datetime.now(wib).date()
 
         tgl_jadian = date(2026, 10, 24)
-        tgl_kenal = date(2026, 7, 18)  
+        tgl_kenal = date(2026, 7, 18)
 
-        # Pakai max() biar kalau dicek/dibuka sebelum 24 Des tetap minimal 61 hari
+        # Hitungan hari jadian
         tgl_hitung = max(hari_ini, date(2026, 12, 24))
         days_together = (tgl_hitung - tgl_jadian).days
 
@@ -842,46 +849,42 @@ else:
         if tgl_hitung.day < tgl_kenal.day:
             months_known -= 1
 
-        slides = [
-            {
-            "kicker": "24 December 2026 • Month 02",
-            "html": (
-                '<div class="wrap-title">Our 2026 Love-Journey Wrapped</div>'
-                '<div class="wrap-sub">From strangers in July to my favorite person by December. '
-                'Tap <b>Next</b> to rewind the best plot twist of our year, Baby.</div>'
-            ),
-        },
-        {
-            "kicker": "Where It All Started",
-            "html": (
-                '<div class="wrap-title">How Our First Chat Goes</div>'
-                f'{ss_html}'
-                '<div class="wrap-sub">Who knew saying yes to your humble offer in July '
-                'would lead to everything we have right now.</div>'
-            ),
+        slide_builders = [
+            lambda: {
+                "kicker": "24 December 2026 • Month 02",
+                "html": (
+                    '<div class="wrap-title">Our 2026 Love-Journey Wrapped</div>'
+                    '<div class="wrap-sub">From strangers in July to my favorite person by December. '
+                    'Tap <b>Next</b> to rewind the best plot twist of our year, Baby.</div>'
+                ),
             },
-            make_duo_slide(
-            "How We Kicked Off",
-            "First Photos We Sent Each Other",
-            ("Ayya1stPhoto.jpg", "Kamu, 19 July", "user reumen bertanya aku ada plan apa hari itu"),
-            ("Miguel1stPhoto.jpg", "Aku, 19 July", "user gyulkim menjawab gugup mau mengajak kamu jalan"),
-            "Funny how misfit we looked that day, esp looking at how much you fitted my world now.",
-            ),    
-            make_ss_slide(
-            "A Cute Moment of You",
-            "First Late-Night Talk",
-            "FirstBegadang.jpg",
-            "You were so curious about why I was still awake almost everynight, and it's cute looking how you tease me implicitly along the way.",
+            lambda: make_ss_slide(
+                "Where It All Started",
+                "How Our First Chat Goes",
+                "ScreenshotAwalKenal.jpg",
+                "Who knew saying yes to your humble offer in July would lead to everything we have right now.",
             ),
-            make_duo_slide(
-            "Then vs. Now",
-            "Same Us, perhaps Always.",
-            ("SSJadian.jpg", "How It Started • Oct", "Ini kita pas baru resmi jadian"),
-            ("SSGoing.jpg", "How It's Going • Dec", "Ini kita sekarang udah begini deh"),
-            "Same two people, who just way more comfortable, way more clingy, and obviously even more in love.",
+            lambda: make_duo_slide(
+                "How We Kicked Off",
+                "First Photos We Sent Each Other",
+                ("Ayya1stPhoto.jpg", "Kamu, 19 July", "user reumen bertanya aku ada plan apa hari itu"),
+                ("Miguel1stPhoto.jpg", "Aku, 19 July", "user gyulkim menjawab gugup mau mengajak kamu jalan"),
+                "Funny how misfit we looked that day, esp looking at how much you fitted my world now.",
             ),
-
-            {
+            lambda: make_ss_slide(
+                "A Cute Moment of You",
+                "First Late-Night Talk",
+                "FirstBegadang.jpg",
+                "You were so curious about why I was still awake almost everynight, and it's cute looking how you tease me implicitly along the way.",
+            ),
+            lambda: make_duo_slide(
+                "Then vs. Now",
+                "Same Us, perhaps Always.",
+                ("SSJadian.jpg", "How It Started • Oct", "Ini kita pas baru resmi jadian"),
+                ("SSGoing.jpg", "How It's Going • Dec", "Ini kita sekarang udah begini deh"),
+                "Same two people, who just way more comfortable, way more clingy, and obviously even more in love.",
+            ),
+            lambda: {
                 "kicker": "The Timeline",
                 "html": (
                     '<div class="wrap-title">How We Happened</div>'
@@ -899,16 +902,16 @@ else:
                     '</div>'
                 ),
             },
-                    {
-            "kicker": "Our Numbers",
-            "html": (
-                '<div class="wrap-title">Officially Together For</div>'
-                f'<div class="wrap-big">{days_together:,} Days</div>'
-                f'<div class="wrap-sub">Plus {months_known}+ unforgettable months of knowing you, '
-                'and honestly, still counting every single laugh and late-night chat.</div>'
-            ),
-           },
-            {
+            lambda: {
+                "kicker": "Our Numbers",
+                "html": (
+                    '<div class="wrap-title">Officially Together For</div>'
+                    f'<div class="wrap-big">{days_together:,} Days</div>'
+                    f'<div class="wrap-sub">Plus {months_known}+ unforgettable months of knowing you, '
+                    'and honestly, still counting every single laugh and late-night chat.</div>'
+                ),
+            },
+            lambda: {
                 "kicker": "Top Phrases of the Year",
                 "html": (
                     '<div class="wrap-title">Most Replayed Lines</div>'
@@ -921,16 +924,16 @@ else:
                     '</div>'
                 ),
             },
-            {
+            lambda: {
                 "kicker": "Core Memory",
                 "html": (
                     '<div class="wrap-title">Favorite Snapshot</div>'
-                    f'{foto_html}'
+                    f'{make_fav_html("Miguayya1.JPG")}'
                     '<div class="wrap-sub">One photo can\'t hold the whole story, '
                     'but somehow you make every ordinary day look this warm (love this one cause its from you).</div>'
                 ),
             },
-            {
+            lambda: {
                 "kicker": "On Repeat • Our Soundtrack",
                 "html": (
                     '<div class="wrap-title">Mari Bercerita</div>'
@@ -939,7 +942,7 @@ else:
                     'is still the easiest and most awaited part of my day.</div>'
                 ),
             },
-            {
+            lambda: {
                 "kicker": "So here's the recap",
                 "html": (
                     '<div class="wrap-title">Thank you for all the memories, My Love</div>'
@@ -950,44 +953,50 @@ else:
             },
         ]
 
-        total = len(slides)
-        idx = min(max(st.session_state.wrap_slide, 0), total - 1)
-        st.session_state.wrap_slide = idx
+        @st.fragment
+        def render_wrapped():
+            total = len(slide_builders)
+            idx = min(max(st.session_state.wrap_slide, 0), total - 1)
+            st.session_state.wrap_slide = idx
 
-        bars_html = "".join(
-            f'<div class="wrap-bar{" active" if i <= idx else ""}"></div>'
-            for i in range(total)
-        )
+            def go_prev():
+                st.session_state.wrap_slide = max(0, st.session_state.wrap_slide - 1)
 
-        _, col_wrap, _ = st.columns([1, 2.2, 1])
-        with col_wrap:
-            current = slides[idx]
-            card_html = (
-                f'<div class="wrap-card">'
-                f'<div class="wrap-bars">{bars_html}</div>'
-                f'<div class="wrap-body">'
-                f'<div class="wrap-kicker">{current["kicker"]}</div>'
-                f'{current["html"]}'
-                f'</div>'
-                f'</div>'
+            def go_next():
+                st.session_state.wrap_slide = min(total - 1, st.session_state.wrap_slide + 1)
+
+            bars_html = "".join(
+                f'<div class="wrap-bar{" active" if i <= idx else ""}"></div>'
+                for i in range(total)
             )
-            st.markdown(card_html, unsafe_allow_html=True)
 
-            c_prev, c_mid, c_next = st.columns([1, 1, 1])
-            with c_prev:
-                if st.button("← Prev", key="wrap_prev", disabled=(idx == 0), use_container_width=True):
-                    st.session_state.wrap_slide -= 1
-                    st.rerun()
-            with c_mid:
-                st.markdown(f'<div class="wrap-step">{idx + 1} / {total}</div>', unsafe_allow_html=True)
-            with c_next:
-                if idx < total - 1:
-                    if st.button("Next →", key="wrap_next", use_container_width=True):
-                        st.session_state.wrap_slide += 1
-                        st.rerun()
-                else:
-                    if st.button("Now celebrate with me", key="wrap_done", use_container_width=True):
-                        st.balloons()
+            _, col_wrap, _ = st.columns([1, 2.2, 1])
+            with col_wrap:
+                current = slide_builders[idx]()
+                card_html = (
+                    f'<div class="wrap-card">'
+                    f'<div class="wrap-bars">{bars_html}</div>'
+                    f'<div class="wrap-body">'
+                    f'<div class="wrap-kicker">{current["kicker"]}</div>'
+                    f'{current["html"]}'
+                    f'</div>'
+                    f'</div>'
+                )
+                st.markdown(card_html, unsafe_allow_html=True)
+
+                c_prev, c_mid, c_next = st.columns([1, 1, 1])
+                with c_prev:
+                    st.button("← Prev", key="wrap_prev", disabled=(idx == 0), use_container_width=True, on_click=go_prev)
+                with c_mid:
+                    st.markdown(f'<div class="wrap-step">{idx + 1} / {total}</div>', unsafe_allow_html=True)
+                with c_next:
+                    if idx < total - 1:
+                        st.button("Next →", key="wrap_next", use_container_width=True, on_click=go_next)
+                    else:
+                        if st.button("Now celebrate with me", key="wrap_done", use_container_width=True):
+                            st.balloons()
+
+        render_wrapped()
     
     # TAMPILAN ISI TANGGAL 25 DESEMBER 2026
     elif st.session_state.selected_date == "25_des_2026":
@@ -1087,72 +1096,75 @@ else:
                 unsafe_allow_html=True,
             )
 
-            # --- 2) KOTAK WISH -> SIMPAN & LANGSUNG TAMPIL ---
-            with st.form("xmas_wish_form", clear_on_submit=True):
-                st.markdown(
-                    '<div class="xmas-box-head">'
-                    '<div class="xmas-box-title">Ayyang\'s Wish Box</div>'
-                    '<div class="xmas-box-sub">Tempat pacarku menuliskan wish, request, atau saran apapun buat aku/kita. '
-                    'Semua yang kamu tulis bakal nempel di papan bawah ini.</div>'
-                    '</div>',
-                    unsafe_allow_html=True,
-                )
+            @st.fragment
+            def render_wish_section():
+                # --- 2) KOTAK WISH ---
+                with st.form("xmas_wish_form", clear_on_submit=True):
+                    st.markdown(
+                        '<div class="xmas-box-head">'
+                        '<div class="xmas-box-title">Ayyang\'s Wish Box</div>'
+                        '<div class="xmas-box-sub">Tempat pacarku menuliskan wish, request, atau saran apapun buat aku/kita. '
+                        'Semua yang kamu tulis bakal nempel di papan bawah ini.</div>'
+                        '</div>',
+                        unsafe_allow_html=True,
+                    )
 
-                wish_text = st.text_area(
-                    "Ketik disini ya",
-                    placeholder="Misal: pengen peluk, lagi mau manja, atau ada hal yang pengen kamu ceritain...",
-                    height=120,
-                )
-                submitted_wish = st.form_submit_button("Simpan Wish", use_container_width=True)
+                    wish_text = st.text_area(
+                        "Ketik disini ya",
+                        placeholder="Misal: pengen peluk, lagi mau manja, atau ada hal yang pengen kamu ceritain...",
+                        height=120,
+                    )
+                    submitted_wish = st.form_submit_button("Simpan Wish", use_container_width=True)
 
-                if submitted_wish:
-                    if not wish_text.strip():
-                        st.warning("Isi dulu wish atau pesannya ya, Sayang.")
-                    else:
-                        save_wish(wish_text.strip())
-                        st.success("Wish kamu sudah tersimpan di bawah, hubungi admin (aku) kalau ga dibaca")
-                        st.balloons()
+                    if submitted_wish:
+                        if not wish_text.strip():
+                            st.warning("Isi dulu wish atau pesannya ya, Sayang.")
+                        else:
+                            save_wish(wish_text.strip())
+                            st.success("Wish kamu sudah tersimpan di bawah, hubungi admin (aku) kalau ga dibaca")
+                            st.balloons()
 
-            # --- 3) PAPAN WISH YANG SUDAH MASUK ---
-            wishes = load_wishes()
-            st.markdown('<div class="xmas-wish-list-title">Ayya\'s Wish Board</div>', unsafe_allow_html=True)
-            if not wishes:
-                st.markdown(
-                    '<div class="xmas-wish-empty">Belum ada wish yang kamu tulis, sayang. Coba tulis dulu deh diatas.</div>',
-                    unsafe_allow_html=True,
-                )
-            else:
-                for i, w in enumerate(wishes):
-                    is_done = bool(w.get("done", False))
-                    chk_key = f"wish_chk_{len(wishes) - 1 - i}"
-                    safe_waktu = html.escape(w.get("waktu", ""))
-                    safe_msg = html.escape(w.get("pesan", "")).replace("\n", "<br>")
-                    done_cls = " done" if is_done else ""
-                    badge_html = '<span class="xmas-wish-badge">✓ Done</span>' if is_done else ""
+                # --- 3) PAPAN WISH YANG SUDAH MASUK ---
+                wishes = load_wishes()
+                st.markdown('<div class="xmas-wish-list-title">Ayya\'s Wish Board</div>', unsafe_allow_html=True)
+                if not wishes:
+                    st.markdown(
+                        '<div class="xmas-wish-empty">Belum ada wish yang kamu tulis, sayang. Coba tulis dulu deh diatas.</div>',
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    for i, w in enumerate(wishes):
+                        is_done = bool(w.get("done", False))
+                        chk_key = f"wish_chk_{len(wishes) - 1 - i}"
+                        safe_waktu = html.escape(w.get("waktu", ""))
+                        safe_msg = html.escape(w.get("pesan", "")).replace("\n", "<br>")
+                        done_cls = " done" if is_done else ""
+                        badge_html = '<span class="xmas-wish-badge">✓ Done</span>' if is_done else ""
 
-                    c_chk, c_card, c_del = st.columns([1, 8, 1])
-                    with c_chk:
-                        st.checkbox(
-                            "Tandai selesai",
-                            value=is_done,
-                            key=chk_key,
-                            label_visibility="collapsed",
-                            on_change=toggle_wish,
-                            args=(i, chk_key),
-                        )
-                    with c_card:
-                        st.markdown(
-                            f'<div class="xmas-wish-card{done_cls}">'
-                            f'<div class="xmas-wish-meta">{safe_waktu}{badge_html}</div>'
-                            f'<div class="xmas-wish-msg">{safe_msg}</div>'
-                            f'</div>',
-                            unsafe_allow_html=True,
-                        )
-                    with c_del:
-                        st.button(
-                            "🗑️",
-                            key=f"wish_del_{len(wishes) - 1 - i}",
-                            help="Hapus wish ini",
-                            on_click=delete_wish,
-                            args=(i,),
-                        )
+                        c_chk, c_card, c_del = st.columns([1, 8, 1])
+                        with c_chk:
+                            st.checkbox(
+                                "Tandai selesai",
+                                value=is_done,
+                                key=chk_key,
+                                label_visibility="collapsed",
+                                on_change=toggle_wish,
+                                args=(i, chk_key),
+                            )
+                        with c_card:
+                            st.markdown(
+                                f'<div class="xmas-wish-card{done_cls}">'
+                                f'<div class="xmas-wish-meta">{safe_waktu}{badge_html}</div>'
+                                f'<div class="xmas-wish-msg">{safe_msg}</div>'
+                                f'</div>',
+                                unsafe_allow_html=True,
+                            )
+                        with c_del:
+                            st.button(
+                                "🗑️",
+                                key=f"wish_del_{len(wishes) - 1 - i}",
+                                help="Hapus wish ini",
+                                on_click=delete_wish,
+                                args=(i,),
+                            )
+            render_wish_section()
