@@ -4,6 +4,7 @@ import base64
 from datetime import date, datetime, timedelta, timezone
 import html
 import json
+import requests
 from io import BytesIO
 from PIL import Image, ImageOps
 
@@ -282,41 +283,65 @@ def add_falling_snow():
 
     st.markdown(f'{css}\n<div class="snow-layer">{html_items}</div>', unsafe_allow_html=True)
 
-WISH_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wishes.json")
+def _gh_headers():
+    return {
+        "Authorization": f"Bearer {st.secrets['GITHUB_TOKEN']}",
+        "Accept": "application/vnd.github+json",
+    }
+
+def _gh_url():
+    return f"https://api.github.com/repos/{st.secrets['GITHUB_REPO']}/contents/{st.secrets['GITHUB_PATH']}"
+
+def _gh_read():
+    r = requests.get(_gh_url(), headers=_gh_headers(), timeout=10)
+    if r.status_code == 404:
+        return [], None
+    r.raise_for_status()
+    data = r.json()
+    content = base64.b64decode(data["content"]).decode("utf-8")
+    return json.loads(content), data["sha"]
+
+def _gh_write(wishes, sha=None):
+    encoded = base64.b64encode(
+        json.dumps(wishes, ensure_ascii=False, indent=2).encode("utf-8")
+    ).decode("utf-8")
+    payload = {
+        "message": "Update wishes.json",
+        "content": encoded,
+    }
+    if sha:
+        payload["sha"] = sha
+    r = requests.put(_gh_url(), headers=_gh_headers(), json=payload, timeout=10)
+    r.raise_for_status()
 
 def load_wishes():
-    if not os.path.exists(WISH_FILE):
-        return []
     try:
-        with open(WISH_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (json.JSONDecodeError, OSError):
+        wishes, _ = _gh_read()
+        return wishes
+    except Exception:
         return []
 
 def save_wish(pesan):
-    wishes = load_wishes()
+    wishes, sha = _gh_read()
     wib_now = datetime.now(timezone(timedelta(hours=7))).strftime("%d %b %Y, %H:%M WIB")
     wishes.insert(0, {
         "waktu": wib_now,
         "pesan": pesan,
         "done": False,
     })
-    with open(WISH_FILE, "w", encoding="utf-8") as f:
-        json.dump(wishes, f, ensure_ascii=False, indent=2)
+    _gh_write(wishes, sha)
 
 def toggle_wish(idx, widget_key):
-    wishes = load_wishes()
+    wishes, sha = _gh_read()
     if 0 <= idx < len(wishes):
         wishes[idx]["done"] = bool(st.session_state.get(widget_key, False))
-        with open(WISH_FILE, "w", encoding="utf-8") as f:
-            json.dump(wishes, f, ensure_ascii=False, indent=2)
+        _gh_write(wishes, sha)
 
 def delete_wish(idx):
-    wishes = load_wishes()
+    wishes, sha = _gh_read()
     if 0 <= idx < len(wishes):
         wishes.pop(idx)
-        with open(WISH_FILE, "w", encoding="utf-8") as f:
-            json.dump(wishes, f, ensure_ascii=False, indent=2)
+        _gh_write(wishes, sha)
     for k in [k for k in st.session_state if k.startswith("wish_chk_")]:
         del st.session_state[k]
 
@@ -616,7 +641,7 @@ else:
     tgl_buka_24 = date(2026, 12, 24)
     unlocked_24 = hari_ini >= tgl_buka_24
     sisa_hari_24 = (tgl_buka_24 - hari_ini).days
-    tgl_buka_25 = date(2026, 12, 24)
+    tgl_buka_25 = date(2026, 12, 25)
     unlocked_25 = hari_ini >= tgl_buka_25
     sisa_hari_25 = (tgl_buka_25 - hari_ini).days
     
@@ -1091,7 +1116,7 @@ else:
                 'atau wish kamu buat kita. Nanti pesannya bakal langsung nempel di papan bawah biar bisa aku baca pas aku buka web ini.</p>'
                 '<p>Akhir kata mungkin let’s cheers. Here’s to us still holding each other, to our love, and many more quiet, happy moments ahead.</p>'
                 '</div>'
-                '<div class="xmas-sign">Yours, </p> Miguel Corberó</div>'
+                '<div class="xmas-sign">Yours, <br> Miguel Corberó</div>'
                 '</div>',
                 unsafe_allow_html=True,
             )
